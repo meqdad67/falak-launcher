@@ -1,0 +1,51 @@
+{
+  "name": "falak-launcher",
+  "version": "1.0.0",
+  "description": "Falak Minecraft Launcher",
+  "author": "Falak",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "minecraft-launcher-core": "^3.18.2",
+    "msmc": "^5.0.5",
+    "electron-updater": "^6.3.0"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "app.falak.launcher",
+    "productName": "Falak Launcher",
+    "artifactName": "Falak-Launcher-${os}.${ext}",
+    "files": [
+      "src/**"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Game"
+    },
+    "extraResources": [
+      {
+        "from": "horizon",
+        "to": "horizon"
+      }
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "meqdad67",
+      "repo": "falak-launcher"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/meqdad67/falak-launcher.git"
+  }
+}

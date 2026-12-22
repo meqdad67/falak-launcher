@@ -1,0 +1,61 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.modrinth.com">
+<link rel="stylesheet" href="assets/fonts.css"><style>
+:root{--bg:#12151c;--card:#1b202b;--line:#2b3241;--ink:#eef1f7;--mute:#98a1b5;--go:#3fae49}
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:row;background:var(--bg);color:var(--ink);font:15px Fa,Fl,system-ui;overflow:hidden}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 16px}
+button{cursor:pointer}button:hover{border-color:#66728f}button:disabled{opacity:.5}:focus-visible{outline:2px solid var(--go)}
+header,.acc,.logo,.tools,.ver,.row{display:flex;align-items:center;gap:8px}header{padding:10px 18px;border-bottom:1px solid var(--line)}
+.logo{font-size:22px;font-weight:700;margin-left:20px}.logo img{width:32px}.acc{margin-right:auto}
+nav button,.chips button{background:none;border-color:transparent;color:var(--mute)}nav button.on,.chips button.on{background:var(--card);color:var(--ink);border-color:var(--line)}
+main{flex:1;position:relative}.page{position:absolute;inset:0;overflow:auto;padding:20px}.page[hidden]{display:none}
+#home{overflow:hidden}#home::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 50%,#0b0d13f2)}
+.hero{position:absolute;z-index:1;bottom:22px;inset-inline:28px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.hero div{flex-basis:100%}h1{margin:0;font-size:42px}
+#play{background:var(--go);border:0;border-bottom:5px solid #27742f;font-size:26px;font-weight:700;padding:6px 70px}
+.tools{flex-wrap:wrap;margin-bottom:16px}.tools input{flex:1}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.ver{text-align:right;padding:12px;gap:12px}.ver img{width:42px}small{display:block;color:var(--mute);font-size:12px}
+.mods{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}.card{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;background:var(--card);border-radius:12px;padding:12px}
+.card img{width:56px;height:56px;border-radius:10px}.card small{height:38px;overflow:hidden}
+.set{max-width:480px;display:grid;gap:16px}.set label{display:grid;gap:6px}pre{direction:ltr;font-size:12px;white-space:pre-wrap;color:var(--mute)}
+footer{padding:6px 18px;font-size:12px;color:var(--mute)}progress{width:100%;height:5px;accent-color:var(--go)}#status{height:20px;overflow:hidden}
+#recent{position:absolute;z-index:1;top:18px;left:18px;width:210px;display:grid;gap:8px;background:#12151cd9;border:1px solid var(--line);border-radius:14px;padding:12px}#recent:empty{display:none}#recent button{display:flex;align-items:center;gap:10px;text-align:right}#recent img{width:28px}
+#scene,#bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}#bg[hidden]{display:none}
+
+.side{width:210px;background:#0d1015;display:flex;flex-direction:column;gap:6px;padding:14px 10px}.side button{text-align:right;background:none;border-color:transparent;display:flex;align-items:center;gap:10px}
+.side button.on{background:var(--card)}.side .acc{flex-direction:column;align-items:stretch;margin:0 0 14px;padding-bottom:14px;border-bottom:1px solid var(--line)}.side .last{margin-top:auto}
+.body{flex:1;min-width:0;display:flex;flex-direction:column}header{justify-content:center;gap:4px}header button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:var(--mute)}header button.on{border-color:var(--go);color:var(--ink);background:none}
+.hero{display:grid;grid-template-columns:1fr auto 1fr;bottom:0;inset-inline:0;padding:18px;gap:14px;background:#12151ce6}.hero div{flex-basis:auto}
+#change{justify-self:start;text-align:right;min-width:200px}#change b,#change span{display:block}#change span{font-size:12px;color:var(--mute)}
+#play{min-width:260px;border-radius:4px;margin-top:-42px;height:62px}.extra{justify-self:end;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.extra button{font-size:13px;padding:6px 10px}
+[hidden]{display:none!important}
+.list{display:grid;gap:8px}.item{display:flex;gap:8px;align-items:center;background:var(--card);border-radius:10px;padding:8px 12px}.item span{flex:1;overflow:hidden;text-overflow:ellipsis}.item.on{outline:2px solid var(--go)}.tools h3{margin:0;flex:1}
+.mods{grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}.card{overflow:hidden;padding:0 12px 12px 0;padding-inline:12px;border:1px solid var(--line)}.card:hover{border-color:var(--go)}
+.banner{grid-column:1/-1;height:130px;margin:0 -12px;background:linear-gradient(135deg,#2b4a8f,#3fae49) center/cover}.card button{background:var(--go);border:0;font-weight:700}.dl{height:auto!important}
+.hz{max-width:520px;margin:40px auto;padding:30px;background:linear-gradient(160deg,#5a2b14,#1b202b);border-radius:16px}.hz h1{margin:0;color:#ff9a57}#hz{background:#c4561c;border:0;font-weight:700}
+.side{background:linear-gradient(#141a29,#0b0d12)}h1{text-shadow:0 4px 18px #000a}
+.hero{background:#10131bb3;backdrop-filter:blur(14px);border-top:1px solid #ffffff1f}#play{background:linear-gradient(#56cf5f,#2f9639);text-shadow:0 2px 3px #0008;box-shadow:0 8px 30px #3fae4966;letter-spacing:1px}#play:hover{filter:brightness(1.12)}
+#recent{backdrop-filter:blur(12px);background:#10131b99}button{transition:.15s}
+</style>
+<aside class="side"><div class="logo"><img src="assets/grass.png" alt="">فلك</div>
+<div class="acc"><button data-p="accounts">👤 <b id="who"></b></button></div>
+<button data-p="home" class="on"><img src="assets/grass.png" alt="" width="24">Java Edition</button>
+<button data-p="horizon">⚙️ Rust</button>
+<button data-p="settings" class="last">الإعدادات</button></aside>
+<div class="body"><header><button data-p="home" class="on">العب</button><button data-p="versions">النسخ</button><button data-p="content">ملفات الإصدار</button><button data-p="mods" data-k="mod">المودات</button><button data-p="mods" data-k="resourcepack">ريسورس باك</button><button data-p="mods" data-k="shader">شيدرز</button><button data-p="mods" data-k="modpack">مودباكات</button></header>
+<main>
+<section class="page" id="home"><canvas id="scene"></canvas><img id="bg" alt="" hidden><aside id="recent"></aside><div class="hero"><button id="change"><b id="title"></b><span id="sub"></span></button><button id="play">العب</button>
+<div class="extra"><button id="ess">نزّل الأساسيات</button><button id="folder">المجلد</button><button id="pickbg">خلفية</button></div></div></section>
+<section class="page" id="versions" hidden><div class="tools chips"><button data-t="release" class="on">رسمية</button><button data-t="snapshot">Snapshot</button><button data-t="old_beta">Beta</button><button data-t="old_alpha">Alpha</button><button data-t="pack">مودباكاتي</button><input id="vq" placeholder="دوّر على إصدار"></div><div class="grid" id="grid"></div></section>
+<section class="page" id="mods" hidden><div class="tools"><input id="query" placeholder="ابحث في Modrinth"><button id="search">بحث</button><button id="add">أضف من جهازك</button></div><div class="grid mods" id="results"></div><p id="count"></p><button id="more" hidden>المزيد</button></section>
+<section class="page" id="content" hidden><div class="tools"><h3 id="ctitle"></h3><select id="ctype"><option value="mod">مودات</option><option value="resourcepack">ريسورس باك</option><option value="shader">شيدرز</option></select><button id="cadd">أضف من جهازك</button></div><div id="files" class="list"></div></section>
+<section class="page" id="accounts" hidden><div class="set"><h3>حساباتك</h3><div id="accs" class="list"></div><button id="login">+ حساب مايكروسوفت</button>
+<h3>اسم Offline</h3><div class="row"><input id="nick" maxlength="16" placeholder="الاسم اللي تبيه"><button id="addnick">أضف الاسم</button></div>
+<h3>السكن</h3><div class="row"><select id="variant"><option value="classic">أذرع عادية</option><option value="slim">أذرع نحيفة</option></select><button id="skin">ارفع سكن</button></div></div></section>
+<section class="page" id="horizon" hidden><div class="hz"><h1>وضع Rust</h1><p>ماين كرافت Java مكتوب من جديد بلغة Rust، مبني على مشروع Horizon المفتوح (LGPL): github.com/horizon-rust/horizon</p>
+<p>اضغط العب على طول. يحتاج حساب يملك اللعبة.</p><div class="row"><button id="hz">▶ العب Rust</button><button id="hzsound">أصلح الصوت</button></div></div></section>
+<section class="page" id="settings" hidden><div class="set">
+<label>المحمّل<select id="loader"><option value="fabric">Fabric</option><option value="quilt">Quilt</option><option value="vanilla">Vanilla</option></select></label>
+<label><span>الرام: <b id="ramv"></b></span><input id="ram" type="range" min="2" max="16" value="4"></label>
+</div><pre id="log"></pre></section>
+</main><footer><progress id="prog" value="0" max="1"></progress><div id="status">جاهز</div></footer>
+</div><script src="scene.js"></script><script src="ui.js"></script></html>

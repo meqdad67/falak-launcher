@@ -1,0 +1,133 @@
+const $ = id => document.getElementById(id), call = falak.call, $$ = s => document.querySelectorAll(s);
+let all = [], type = 'release', sel = { version: '', name: '' }, kind = 'mod';
+const el = (tag, className = '', textContent = '') => Object.assign(document.createElement(tag), { className, textContent });
+const log = m => {
+  $('log').textContent = ($('log').textContent + m + '\n').slice(-8000); $('status').textContent = m;
+  const p = /(\d+)\/(\d+)$/.exec(m); if (p) { $('prog').max = +p[2]; $('prog').value = +p[1]; }
+};
+falak.onLog(log);
+async function run(btn, f) { if (btn) btn.disabled = true; try { await f(); } catch (e) { log('خطأ: ' + e.message); } finally { if (btn) btn.disabled = false; } }
+const old = () => !!all.find(v => v.id === sel.version)?.type.startsWith('old_');
+const opts = () => ({ version: sel.version, name: sel.name, loader: old() ? 'vanilla' : sel.loader || $('loader').value,
+  ram: $('ram').value });
+function paint() {
+  $('title').textContent = sel.name === sel.version ? 'Minecraft ' + sel.version : sel.name;
+  $('sub').textContent = `${opts().loader}، مجلد ${sel.name}`; $('ramv').textContent = $('ram').value + ' GB';
+}
+async function backdrop() {
+  const name = sel.name; drawScene($('scene'), sel.version); $('bg').hidden = true;
+  const url = await call('shot', { name });
+  if (url && name === sel.name) { $('bg').src = url; $('bg').hidden = false; }
+}
+function pick(version, name = version, loader) { sel = { version, name, loader }; localStorage.setItem('sel', JSON.stringify(sel)); paint(); run(null, backdrop); }
+function show(page, btn = document.querySelector(`header [data-p=${page}]`)) {
+  $$('.page').forEach(x => x.hidden = x.id !== page);
+  $$('[data-p]').forEach(x => x.classList.toggle('on', x === btn || (x.dataset.p === page && !x.dataset.k)));
+  if (page === 'versions') run(null, list);
+  if (page === 'content') run(null, content);
+  if (page === 'accounts') run(null, who);
+  if (btn?.dataset.k) { kind = btn.dataset.k; $('query').value = ''; $('results').replaceChildren(); run(null, search); }
+}
+const icons = { release: 'grass', snapshot: 'amethyst', old_beta: 'stone', old_alpha: 'dirt' };
+async function list() {
+  const have = await call('installed'), q = $('vq').value.trim();
+  const items = type === 'pack' ? have.filter(x => x.version).map(x => ({ id: x.name, type: 'release', pack: x })) : all.filter(v => v.type === type);
+  $('grid').replaceChildren(...items.filter(v => v.id.includes(q)).map(v => {
+    const b = el('button', 'ver'), img = new Image(), text = el('span');
+    img.src = `assets/${icons[v.type]}.png`; img.alt = '';
+    text.append(el('b', '', v.id), el('small', '', v.pack ? v.pack.version : have.some(x => x.name === v.id) ? 'له مجلد' : ''));
+    b.append(img, text);
+    b.onclick = () => { v.pack ? pick(v.pack.version, v.id, v.pack.loader) : pick(v.id); show('home'); };
+    return b;
+  }));
+  if (!$('grid').children.length) $('grid').append(el('p', '', 'ما فيه شي هنا للحين'));
+}
+let offset = 0;
+async function search(more) {
+  offset = more === true ? offset + 40 : 0;
+  const current = kind, { hits, total } = await call('search', { query: $('query').value, type: current, version: sel.version, offset });
+  $('count').textContent = `${total} نتيجة`; $('more').hidden = offset + hits.length >= total;
+  if (current !== kind) return;
+  if (!offset) $('results').replaceChildren();
+  $('results').append(...hits.map(h => {
+    const card = el('div', 'card'), img = new Image(), text = el('div'), b = el('button', '', 'تنزيل'), desc = el('small', '', h.desc);
+    img.alt = ''; img.src = h.icon || 'assets/stone.png'; desc.dir = 'auto'; img.onerror = () => { img.onerror = null; img.src = 'assets/stone.png'; }; text.append(el('b', '', h.title), desc);
+    b.onclick = () => run(b, async () => {
+      if (current === 'modpack') { const p = await call('pack', { slug: h.slug }); pick(p.version, p.name, p.loader); show('home'); return; }
+      if (current !== 'resourcepack' && opts().loader === 'vanilla') throw new Error('تحتاج Fabric أو Quilt');
+      await call('mod', { ...opts(), slug: h.slug, type: current }); b.textContent = 'تم';
+    });
+    const banner = el('div', 'banner');
+    if (h.banner?.startsWith('https://cdn.modrinth.com/')) banner.style.backgroundImage = `url("${encodeURI(decodeURI(h.banner))}")`;
+    text.append(el('small', 'dl', `⬇ ${Intl.NumberFormat('en', { notation: 'compact' }).format(h.downloads || 0)}`));
+    card.append(banner, img, text, b); return card;
+  }));
+}
+function row(label, actions, on) {
+  const r = el('div', on ? 'item on' : 'item');
+  r.append(el('span', '', label), ...actions.map(([text, f]) => { const b = el('button', '', text); b.onclick = () => run(b, f); return b; }));
+  return r;
+}
+async function who() {
+  const a = await call('accounts');
+  const items = [...a.ms.map(x => ['ms:' + x.id, x.name, 'مايكروسوفت']), ...(a.ms.length ? a.off.map(n => ['off:' + n, n, 'Offline']) : [])];
+  $('who').textContent = items.find(x => x[0] === a.active)?.[1] || 'سجل دخول';
+  $('accs').replaceChildren(...items.map(([key, name, kind]) => row(`${name} (${kind})`, [
+    ['استخدم', async () => { await call('useAccount', { key }); await who(); }],
+    ['حذف', async () => { await call('removeAccount', { key }); await who(); }]], key === a.active)));
+}
+async function content() {
+  const type = $('ctype').value, name = sel.name, files = await call('content', { name, type });
+  $('ctitle').textContent = 'إصدار ' + name;
+  $('files').replaceChildren(...files.map(file => row(file, [
+    [file.endsWith('.disabled') ? 'تفعيل' : 'تعطيل', async () => { await call('toggleFile', { name, type, file }); await content(); }],
+    ['حذف', async () => { if (confirm('تحذف ' + file + '؟')) { await call('deleteFile', { name, type, file }); await content(); } }]])));
+  if (!files.length) $('files').append(el('p', '', 'ما فيه ملفات، أضف من جهازك أو من المحل فوق'));
+}
+$('hz').onclick = e => run(e.target, () => call('horizon', {}));
+$('hzsound').onclick = e => run(e.target, () => call('horizon', { fixSound: true }));
+$('ctype').onchange = () => run(null, content);
+$('cadd').onclick = e => run(e.target, async () => { await call('addFiles', { name: sel.name, type: $('ctype').value }); await content(); });
+$('addnick').onclick = e => run(e.target, async () => { await call('addOffline', { nick: $('nick').value.trim() }); $('nick').value = ''; await who(); });
+$('skin').onclick = e => run(e.target, async () => { if (await call('skin', { variant: $('variant').value })) log('تغير السكن'); });
+$$('[data-p]').forEach(b => b.onclick = () => show(b.dataset.p, b));
+$$('[data-t]').forEach(b => b.onclick = () => { type = b.dataset.t; $$('[data-t]').forEach(x => x.classList.toggle('on', x === b)); run(null, list); });
+for (const id of ['loader', 'ram']) {
+  const x = $(id), key = x.type === 'checkbox' ? 'checked' : 'value', saved = localStorage.getItem(id);
+  if (saved !== null) x[key] = key === 'checked' ? saved === 'true' : saved;
+  x.oninput = () => { localStorage.setItem(id, x[key]); paint(); };
+}
+$('vq').oninput = () => run(null, list);
+$('change').onclick = () => show('versions');
+$('search').onclick = e => run(e.target, search);
+$('more').onclick = e => run(e.target, () => search(true));
+$('pickbg').onclick = e => run(e.target, async () => { await call('pickBg', opts()); await backdrop(); });
+$('query').onkeydown = e => { if (e.key === 'Enter') run(null, search); };
+$('add').onclick = e => run(e.target, async () => {
+  const r = await call('addFiles', { name: sel.name, type: kind });
+  if (!r) return;
+  if (kind === 'modpack') { pick(r.version, r.name, r.loader); show('home'); } else log(`انضافت ${r.count} ملفات إلى ${sel.name}`);
+});
+$('login').onclick = e => run(e.target, async () => { await call('login'); await who(); });
+$('play').onclick = e => run(e.target, () => call('launch', opts()));
+$('folder').onclick = e => run(e.target, () => call('folder', opts()));
+$('ess').onclick = e => run(e.target, async () => {
+  if (opts().loader === 'vanilla') throw new Error('الأساسيات تحتاج Fabric أو Quilt');
+  let failed = 0;
+  for (const slug of ['sodium', 'lithium', 'ferrite-core', 'immediatelyfast', 'entityculling', 'modmenu', 'essential'])
+    try { await call('mod', { ...opts(), slug }); } catch (err) { failed++; log(err.message); }
+  log(failed ? `خلصت، و${failed} ما تنزلت (شوف السجل)` : 'خلصت الأساسيات');
+});
+async function home() {
+  const have = await call('installed');
+  $('recent').replaceChildren(...(have.length ? [el('b', '', 'مجلداتك')] : []), ...have.slice(0, 6).map(x => {
+    const b = el('button'), img = new Image(); img.src = 'assets/grass.png'; img.alt = '';
+    b.append(img, x.name); b.onclick = () => pick(x.version || x.name, x.name, x.loader); return b;
+  }));
+}
+window.onfocus = () => run(null, home);
+run(null, async () => {
+  await home(); await who(); all = await call('versions');
+  const s = JSON.parse(localStorage.getItem('sel') || 'null');
+  s?.version ? pick(s.version, s.name, s.loader) : pick(all.find(v => v.type === 'release').id);
+});

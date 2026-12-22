@@ -1,0 +1,312 @@
+const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog } = require('electron');
+const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
+const { execFile, spawn } = require('child_process');
+const { Client, Authenticator } = require('minecraft-launcher-core');
+const { Auth } = require('msmc');
+const AdmZip = require('adm-zip');
+const { autoUpdater } = require('electron-updater');
+
+let win, running = false;
+const root = () => path.join(app.getPath('userData'), 'minecraft');
+const UA = { 'User-Agent': 'FalakLauncher/1.0' };
+const send = m => win && !win.isDestroyed() && win.webContents.send('log', String(m));
+async function get(url) { const r = await fetch(url, { headers: UA }); if (!r.ok) throw new Error(`HTTP ${r.status}: ${url}`); return r; }
+const json = async u => (await get(u)).json();
+async function download(url, file, sha1) {
+  const buf = Buffer.from(await (await get(url)).arrayBuffer());
+  if (sha1 && crypto.createHash('sha1').update(buf).digest('hex') !== sha1) throw new Error('ملف تالف: ' + path.basename(file));
+  fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, buf);
+}
+function inside(base, rel) {
+  const p = path.resolve(base, rel);
+  if (!p.startsWith(path.resolve(base) + path.sep)) throw new Error('مسار غير آمن: ' + rel);
+  return p;
+}
+const safe = s => { if (!/^[\w.+ -]{1,64}$/.test(s) || s.startsWith('.')) throw new Error('اسم غير صالح'); return s; };
+const instance = name => path.join(root(), 'instances', safe(name));
+
+// الحساب: يتخزن مشفر
+const accFile = () => path.join(app.getPath('userData'), 'account.bin');
+const empty = () => ({ ms: [], off: [], active: null });
+function loadAcc() { try { const a = JSON.parse(safeStorage.decryptString(fs.readFileSync(accFile()))); return a.ms ? a : empty(); } catch { return empty(); } }
+function saveAcc(a) { if (!safeStorage.isEncryptionAvailable()) throw new Error('التشفير غير متوفر في النظام'); fs.writeFileSync(accFile(), safeStorage.encryptString(JSON.stringify(a))); }
+async function msAuth(xbox) {
+  const mc = await xbox.getMinecraft();
+  if (mc.isDemo()) throw new Error('الحساب ما يملك ماين كرافت');
+  const a = loadAcc(), { id, name } = mc.profile;
+  a.ms = [...a.ms.filter(x => x.id !== id), { id, name, token: xbox.save() }];
+  a.active ||= 'ms:' + id; saveAcc(a);
+  return mc;
+}
+
+const refresh = async u => msAuth(await new Auth('select_account').refresh(u.token));
+const activeMs = a => a.ms.find(x => 'ms:' + x.id === a.active);
+
+async function javaFor(major) {
+  const dir = path.join(root(), 'java', String(major));
+  const exe = process.platform === 'win32' ? 'java.exe' : 'java';
+  const find = () => fs.existsSync(dir) && fs.readdirSync(dir).map(d => path.join(dir, d, 'bin', exe)).find(fs.existsSync);
+  if (find()) return find();
+  send(`أنزّل Java ${major}...`);
+  const win32 = process.platform === 'win32';
+  const file = path.join(dir, win32 ? 'j.zip' : 'j.tar.gz');
+  await download(`https://api.adoptium.net/v3/binary/latest/${major}/ga/${win32 ? 'windows' : 'linux'}/x64/jre/hotspot/normal/eclipse`, file);
+  const tar = win32 ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+  await new Promise((ok, no) => execFile(tar, ['-xf', file, '-C', dir], e => e ? no(e) : ok()));
+  fs.unlinkSync(file);
+  return find();
+}
+
+// Horizon: ينزل من إصداراتهم الرسمية ويتجهز من نسخة اللعبة اللي عند اللاعب
+const runTool = (cmd, args, opt) => new Promise((ok, no) => {
+  const p = spawn(cmd, args, opt);
+  for (const s of [p.stdout, p.stderr]) s.on('data', d => send(String(d).trim()));
+  p.on('error', no); p.on('close', c => c ? no(new Error(`${path.basename(cmd)} فشل، الكود ${c}`)) : ok());
+});
+// ملفات 26.3 اللي يحتاجها وضع Rust، تتنزل لحالها
+async function gameFiles() {
+  const list = await json('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+  const meta = await json(list.versions.find(v => v.id === '26.3').url);
+  const have = (url, file, sha1) => fs.existsSync(file) ? null : download(url, file, sha1);
+  const vdir = path.join(root(), 'versions', '26.3'), assets = path.join(root(), 'assets');
+  fs.mkdirSync(vdir, { recursive: true }); fs.writeFileSync(path.join(vdir, '26.3.json'), JSON.stringify(meta));
+  await have(meta.downloads.client.url, path.join(vdir, '26.3.jar'), meta.downloads.client.sha1);
+  for (const l of meta.libraries) { const a = l.downloads?.artifact; if (a) await have(a.url, inside(path.join(root(), 'libraries'), a.path), a.sha1); }
+  const index = path.join(assets, 'indexes', meta.assetIndex.id + '.json');
+  await have(meta.assetIndex.url, index, meta.assetIndex.sha1);
+  const objects = Object.values(JSON.parse(fs.readFileSync(index)).objects);
+  for (let i = 0; i < objects.length; i += 16) {
+    await Promise.all(objects.slice(i, i + 16).map(({ hash }) => have(`https://resources.download.minecraft.net/${hash.slice(0, 2)}/${hash}`, path.join(assets, 'objects', hash.slice(0, 2), hash), hash)));
+    send(`ملفات اللعبة: ${Math.min(i + 16, objects.length)}/${objects.length}`);
+  }
+  return meta;
+}
+async function horizon({ fixSound }) {
+  const acc = loadAcc();
+  if (!acc.ms.length) throw new Error('سجل دخول مايكروسوفت أول من صفحة الحسابات');
+  const mc = await refresh(activeMs(acc) || acc.ms[0]);
+  const nick = acc.active?.startsWith('off:') ? acc.active.slice(4) : mc.profile.name;
+  const win32 = process.platform === 'win32';
+  const folder = win32 ? 'horizon-windows-x64' : 'horizon-linux-x86_64', file = folder + (win32 ? '.zip' : '.tar.gz');
+  const meta = await gameFiles();
+  const dir = path.join(root(), 'horizon'), home = path.join(dir, folder);
+  const exe = n => path.join(home, n + (win32 ? '.exe' : ''));
+  // النسخة المحزومة مع اللانشر تنسخ لمجلد قابل للكتابة، وتتجدد مع كل تحديث
+  const bundled = path.join(process.resourcesPath, 'horizon'), stamp = path.join(home, '.app-version');
+  if (fs.existsSync(bundled) && (!fs.existsSync(stamp) || fs.readFileSync(stamp, 'utf8') !== app.getVersion())) {
+    fs.rmSync(path.join(home, '.falak-ready'), { force: true });
+    fs.cpSync(bundled, home, { recursive: true, force: true }); fs.writeFileSync(stamp, app.getVersion());
+  }
+  if (!fs.existsSync(exe('horizon-client'))) {
+    send('أنزّل Horizon...');
+    const base = 'https://github.com/horizon-rust/horizon/releases/latest/download/';
+    const want = (await (await get(base + 'SHA256SUMS')).text()).split('\n').find(l => l.trim().endsWith(file))?.split(/\s+/)[0];
+    const archive = path.join(dir, file);
+    await download(base + file, archive);
+    if (crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex') !== want) { fs.unlinkSync(archive); throw new Error('ملف Horizon ما طابق البصمة'); }
+    await runTool(win32 ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar', ['-xf', archive, '-C', dir]);
+    fs.unlinkSync(archive);
+  }
+  const java = await javaFor(25), bin = path.dirname(java);
+  const env = { ...process.env, JAVA_HOME: path.dirname(bin), PATH: bin + path.delimiter + process.env.PATH };
+  const ready = path.join(home, '.falak-ready'), from = ['--minecraft-dir', root()];
+  if (!fs.existsSync(ready)) {
+    const server = meta.downloads.server;
+    const jar = path.join(dir, 'server-26.3.jar');
+    await download(server.url, jar, server.sha1);
+    send('أجهز اللعبة، أول مرة تطول...');
+    await runTool(exe('horizon-prepare'), ['--prepare', '--server-jar', jar, ...from], { cwd: home, env });
+  }
+  if (fixSound || !fs.existsSync(ready)) {
+    send('أجهز الأصوات...');
+    await runTool(exe('horizon-prepare'), ['sounds', ...from], { cwd: home, env });
+    fs.writeFileSync(ready, '');
+  }
+  if (fixSound) { send('الأصوات جاهزة'); running = false; return; }
+  const res = path.join(home, '.local', 'horizon-client'), saves = instance('horizon');
+  fs.mkdirSync(saves, { recursive: true });
+  runTool(exe('horizon-client'), ['--resources', path.join(res, fs.readdirSync(res)[0]), '--name', nick], { cwd: saves, env })
+    .catch(e => send(e.message)).finally(() => { running = false; });
+}
+
+async function launch({ version, loader, ram, name }) {
+  const acc = loadAcc();
+  if (!acc.ms.length) throw new Error('سجل دخول مايكروسوفت أول من صفحة الحسابات');
+  const offline = acc.active?.startsWith('off:') && acc.active.slice(4);
+  const authorization = offline ? await Authenticator.getAuth(offline) : (await refresh(activeMs(acc) || acc.ms[0])).mclc();
+
+  const list = await json('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+  const v = list.versions.find(x => x.id === version);
+  if (!v) throw new Error('إصدار غير معروف');
+  const meta = await json(v.url);
+  let custom;
+  if (loader !== 'vanilla') {
+    const base = loader === 'quilt' ? 'https://meta.quiltmc.org/v3' : 'https://meta.fabricmc.net/v2';
+    const loaders = await json(`${base}/versions/loader/${version}`).catch(e => { if (/HTTP (400|404)/.test(e.message)) return []; throw e; });
+    if (loaders.length) {
+    const l = loaders.find(x => x.loader.stable) || loaders.find(x => !x.loader.version.includes('beta')) || loaders[0];
+    const profile = await json(`${base}/versions/loader/${version}/${l.loader.version}/profile/json`);
+    custom = safe(profile.id);
+    fs.mkdirSync(path.join(root(), 'versions', custom), { recursive: true });
+    fs.writeFileSync(path.join(root(), 'versions', custom, custom + '.json'), JSON.stringify(profile));
+    } else send(`${loader} ما يدعم ${version}، بشغلها Vanilla`);
+  }
+  const gameDirectory = instance(name); fs.mkdirSync(gameDirectory, { recursive: true });
+  const javaPath = await javaFor(meta.javaVersion?.majorVersion || 8);
+  const max = Math.min(Math.max(+ram || 4, 2), Math.max(2, Math.floor(os.totalmem() / 2 ** 30) - 2));
+  const client = new Client();
+  client.on('progress', p => send(`تحميل ${p.type}: ${p.task}/${p.total}`));
+  client.on('data', send); client.on('debug', send);
+  client.on('close', c => { running = false; send('انقفلت اللعبة، الكود ' + c); win?.show(); });
+  const proc = await client.launch({
+    authorization, root: root(), javaPath,
+    version: { number: version, type: v.type, custom },
+    memory: { max: max + 'G', min: '1G' },
+    customArgs: +meta.javaVersion?.majorVersion >= 17 ? ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50'] : [],
+    overrides: { gameDirectory }
+  });
+  if (!proc) throw new Error('ما اشتغلت اللعبة، شوف السجل');
+  running = true;
+}
+
+const folders = { mod: 'mods', resourcepack: 'resourcepacks', shader: 'shaderpacks' };
+async function installMod({ slug, version, loader, name, type = 'mod' }, done = new Set()) {
+  if (done.has(slug)) return; done.add(slug);
+  if (type === 'shader') {
+    if (loader === 'vanilla') throw new Error('الشيدرز تحتاج Fabric أو Quilt');
+    await installMod({ slug: 'iris', version, loader, name }, done);
+  }
+  const q = new URLSearchParams({ game_versions: JSON.stringify([version]), loaders: JSON.stringify(type === 'resourcepack' ? ['minecraft'] : type === 'shader' ? ['iris'] : loader === 'quilt' ? ['quilt', 'fabric'] : [loader]) });
+  const [ver] = await json(`https://api.modrinth.com/v2/project/${encodeURIComponent(slug)}/version?${q}`);
+  if (!ver) throw new Error(`${slug} ما فيه نسخة لـ ${version}`);
+  const f = ver.files.find(x => x.primary) || ver.files[0];
+  await download(f.url, inside(path.join(instance(name), folders[type]), f.filename), f.hashes.sha1);
+  for (const d of ver.dependencies) if (d.dependency_type === 'required' && d.project_id) await installMod({ slug: d.project_id, version, loader, name }, done);
+  send('تم: ' + f.filename);
+}
+
+async function installPack({ slug, file }) {
+  let tmp = file;
+  if (!tmp) {
+    const [ver] = await json(`https://api.modrinth.com/v2/project/${encodeURIComponent(slug)}/version`);
+    const f = ver.files.find(x => x.primary) || ver.files[0];
+    tmp = path.join(app.getPath('temp'), 'falak.mrpack');
+    await download(f.url, tmp, f.hashes.sha1);
+  }
+  const zip = new AdmZip(tmp);
+  const index = JSON.parse(zip.readAsText('modrinth.index.json'));
+  const d = index.dependencies;
+  const loader = d['fabric-loader'] ? 'fabric' : d['quilt-loader'] ? 'quilt' : null;
+  if (!loader) throw new Error('المودباك يحتاج Forge/NeoForge وما ندعمه للحين');
+  const name = (slug || path.basename(file, '.mrpack')).replace(/[^\w-]/g, '').slice(0, 64) || 'modpack-' + Date.now(), dir = instance(name);
+  for (const x of index.files) if (x.env?.client !== 'unsupported') {
+    if (!x.downloads[0].startsWith('https://')) throw new Error('رابط غير آمن');
+    send('أنزّل ' + x.path); await download(x.downloads[0], inside(dir, x.path), x.hashes.sha1);
+  }
+  for (const prefix of ['overrides/', 'client-overrides/'])
+    for (const e of zip.getEntries()) if (!e.isDirectory && e.entryName.startsWith(prefix)) {
+      const out = inside(dir, e.entryName.slice(prefix.length));
+      fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, e.getData());
+    }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'falak.json'), JSON.stringify({ version: d.minecraft, loader }));
+  return { name, version: d.minecraft, loader };
+}
+
+const api = {
+  accounts: () => { const a = loadAcc(); return { ms: a.ms.map(({ id, name }) => ({ id, name })), off: a.off, active: a.active }; },
+  login: async () => {
+    const mc = await msAuth(await new Auth('select_account').launch('electron'));
+    const a = loadAcc(); a.active = 'ms:' + mc.profile.id; saveAcc(a);
+  },
+  useAccount: ({ key }) => { const a = loadAcc(); a.active = key; saveAcc(a); },
+  addOffline: ({ nick }) => {
+    const a = loadAcc();
+    if (!a.ms.length) throw new Error('لازم تسجل مرة بحساب يملك اللعبة');
+    if (!/^\w{3,16}$/.test(nick)) throw new Error('الاسم: 3 إلى 16 حرف إنجليزي أو رقم أو _');
+    a.off = [...new Set([...a.off, nick])]; a.active = 'off:' + nick; saveAcc(a);
+  },
+  removeAccount: ({ key }) => {
+    const a = loadAcc();
+    a.ms = a.ms.filter(x => 'ms:' + x.id !== key); a.off = a.off.filter(n => 'off:' + n !== key);
+    if (a.active === key) a.active = a.ms[0] ? 'ms:' + a.ms[0].id : null;
+    saveAcc(a);
+  },
+  skin: async ({ variant }) => {
+    const user = activeMs(loadAcc());
+    if (!user) throw new Error('تغيير السكن يحتاج حساب مايكروسوفت مختار');
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Skin', extensions: ['png'] }] });
+    if (r.canceled) return false;
+    const png = fs.readFileSync(r.filePaths[0]);
+    if (png.toString('ascii', 1, 4) !== 'PNG' || png.readUInt32BE(16) !== 64 || ![32, 64].includes(png.readUInt32BE(20))) throw new Error('السكن لازم PNG مقاس 64x64');
+    const form = new FormData();
+    form.append('variant', variant === 'slim' ? 'slim' : 'classic');
+    form.append('file', new Blob([png], { type: 'image/png' }), 'skin.png');
+    const res = await fetch('https://api.minecraftservices.com/minecraft/profile/skins', { method: 'POST', body: form,
+      headers: { Authorization: 'Bearer ' + (await refresh(user)).mclc().access_token } });
+    if (!res.ok) throw new Error('ما انرفع السكن، HTTP ' + res.status);
+    return true;
+  },
+  content: ({ name, type }) => { const d = path.join(instance(name), folders[type]); return fs.existsSync(d) ? fs.readdirSync(d).filter(f => /\.(jar|zip)(\.disabled)?$/.test(f)) : []; },
+  toggleFile: ({ name, type, file }) => {
+    const p = inside(path.join(instance(name), folders[type]), file);
+    fs.renameSync(p, p.endsWith('.disabled') ? p.slice(0, -9) : p + '.disabled');
+  },
+  deleteFile: ({ name, type, file }) => fs.rmSync(inside(path.join(instance(name), folders[type]), file)),
+  horizon: async a => { if (running) throw new Error('اللعبة شغالة'); running = true; try { await horizon(a); } catch (e) { running = false; throw e; } },
+  versions: async () => (await json('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json')).versions.map(v => ({ id: v.id, type: v.type })),
+  search: async ({ query, type, version, offset = 0 }) => { const r = await json('https://api.modrinth.com/v2/search?' + new URLSearchParams({ query, limit: 40, offset, index: query ? 'relevance' : 'downloads',
+    facets: JSON.stringify([[`project_type:${type}`], ...(type !== 'modpack' ? [[`versions:${version}`]] : [])]) })); return { total: r.total_hits, hits: r.hits.map(h => ({ slug: h.slug, title: h.title, desc: h.description, icon: h.icon_url, banner: h.featured_gallery || h.gallery?.[0], downloads: h.downloads })) }; },
+  mod: a => installMod(a), pack: installPack,
+  addFiles: async ({ name, type }) => {
+    const ext = type === 'mod' ? 'jar' : type === 'modpack' ? 'mrpack' : 'zip';
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', ...(type === 'modpack' ? [] : ['multiSelections'])], filters: [{ name: ext, extensions: [ext] }] });
+    if (r.canceled) return null;
+    if (type === 'modpack') return installPack({ file: r.filePaths[0] });
+    const dir = path.join(instance(name), folders[type]); fs.mkdirSync(dir, { recursive: true });
+    for (const f of r.filePaths) fs.copyFileSync(f, path.join(dir, path.basename(f)));
+    return { count: r.filePaths.length };
+  },
+  installed: () => {
+    const dir = path.join(root(), 'instances');
+    return !fs.existsSync(dir) ? [] : fs.readdirSync(dir).map(name => {
+      try { return { name, ...JSON.parse(fs.readFileSync(path.join(dir, name, 'falak.json'))) }; } catch { return { name }; }
+    });
+  },
+  // خلفية الإصدار: صورة اختارها اللاعب، وإلا آخر لقطة F2 من نفس المجلد
+  shot: ({ name }) => {
+    const dir = instance(name), shots = path.join(dir, 'screenshots');
+    let file = path.join(dir, 'falak-bg');
+    if (!fs.existsSync(file)) file = fs.existsSync(shots) && fs.readdirSync(shots).filter(f => f.endsWith('.png')).sort().map(f => path.join(shots, f)).pop();
+    return file ? 'data:image/*;base64,' + fs.readFileSync(file).toString('base64') : null;
+  },
+  pickBg: async ({ name }) => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'صور', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+    if (r.canceled) return;
+    fs.mkdirSync(instance(name), { recursive: true }); fs.copyFileSync(r.filePaths[0], path.join(instance(name), 'falak-bg'));
+  },
+  folder: ({ name }) => { fs.mkdirSync(instance(name), { recursive: true }); return shell.openPath(instance(name)); },
+  launch: async a => { if (running) throw new Error('اللعبة شغالة'); running = true; try { await launch(a); } catch (e) { running = false; throw e; } }
+};
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(() => {
+  for (const [k, f] of Object.entries(api)) ipcMain.handle(k, async (_e, a) => {
+    try { return { ok: await f(a) }; } catch (e) { return { error: e.message || String(e) }; }
+  });
+  win = new BrowserWindow({ width: 1100, height: 700, minWidth: 940, minHeight: 620, autoHideMenuBar: true, backgroundColor: '#0d1020',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true } });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.loadFile(path.join(__dirname, 'index.html'));
+  if (app.isPackaged) {
+    autoUpdater.on('download-progress', p => send(`تحديث اللانشر: ${Math.round(p.percent)}/100`));
+    autoUpdater.on('update-downloaded', async i => {
+      const { response } = await dialog.showMessageBox(win, { message: `التحديث ${i.version} جاهز`, buttons: ['أعد التشغيل الآن', 'بعدين'], cancelId: 1 });
+      if (response === 0 && !running) autoUpdater.quitAndInstall();
+    });
+    autoUpdater.checkForUpdates().catch(e => send('ما قدرت أشيّك على التحديثات: ' + e.message));
+  }
+});
+app.on('second-instance', () => win?.focus());
+app.on('window-all-closed', () => app.quit());

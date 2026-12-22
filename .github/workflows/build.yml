@@ -1,0 +1,81 @@
+name: build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['*.zip', '.github/workflows/build.yml']
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: فك الملف المضغوط
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          [ ${#zips[@]} -eq 0 ] && exit 0
+          unzip -o "${zips[0]}" -x '.github/*'
+          rm -- *.zip
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -A
+          git commit -m "unpack"
+          git push
+  pages:
+    needs: unpack
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: docs }
+      - uses: actions/deploy-pages@v4
+  build:
+    needs: unpack
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Rust game files
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then d=horizon-windows-x64; f=$d.zip; T=/c/Windows/System32/tar.exe; else d=horizon-linux-x86_64; f=$d.tar.gz; T=tar; fi
+          b=https://github.com/horizon-rust/horizon/releases/latest/download
+          curl -fsSLO $b/$f
+          curl -fsSLO $b/SHA256SUMS
+          grep "$f\$" SHA256SUMS | sha256sum -c -
+          $T -xf $f
+          mv $d horizon
+      - run: npm install
+      - shell: bash
+        run: npx electron-builder --publish never -c.extraMetadata.version=1.0.${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.yml
+            dist/*.blockmap
+            !dist/builder-*.yml
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          files: out/*
