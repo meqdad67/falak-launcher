@@ -1,8 +1,8 @@
 const $ = id => document.getElementById(id), call = falak.call, $$ = s => document.querySelectorAll(s);
-let all = [], type = 'release', sel = { version: '', name: '' }, kind = 'mod';
+let hz = false, all = [], type = 'release', sel = { version: '', name: '' }, kind = 'mod';
 const el = (tag, className = '', textContent = '') => Object.assign(document.createElement(tag), { className, textContent });
 const log = m => {
-  $('log').textContent = ($('log').textContent + m + '\n').slice(-8000); $('status').textContent = m;
+  const L = $('log'), end = L.scrollTop + L.clientHeight >= L.scrollHeight - 30; L.textContent = (L.textContent + m + '\n').slice(-60000); if (end) L.scrollTop = L.scrollHeight; $('status').textContent = m;
   const p = /(\d+)\/(\d+)$/.exec(m); if (p) { $('prog').max = +p[2]; $('prog').value = +p[1]; }
 };
 falak.onLog(log);
@@ -21,7 +21,13 @@ async function backdrop() {
   if (url && name === sel.name) { $('bg').src = url; $('bg').hidden = false; }
 }
 function pick(version, name = version, loader, ram) { sel = { version, name, loader, ram }; localStorage.setItem('sel', JSON.stringify(sel)); paint(); run(null, backdrop); }
-function show(page, btn = document.querySelector(`header [data-p=${page}]`)) {
+const javaTypes = [['mod', 'مودات'], ['resourcepack', 'ريسورس باك'], ['shader', 'شيدرز']], hzTypes = [['hmod', 'مودات Rust (.hmod)'], ['resourcepack', 'ريسورس باك'], ['shader', 'شيدرز (.hshader)']];
+function show(page, btn = document.querySelector(`header [data-p=${page}]`), mode) {
+  if (page === 'content') {
+    hz = !!mode; const cur = $('ctype').value, t = hz ? hzTypes : javaTypes;
+    $('ctype').replaceChildren(...t.map(([v, l]) => Object.assign(el('option'), { value: v, textContent: l })));
+    $('ctype').value = t.some(x => x[0] === (mode || cur)) ? (mode || cur) : t[0][0];
+  }
   $$('.page').forEach(x => x.hidden = x.id !== page);
   $$('[data-p]').forEach(x => x.classList.toggle('on', x === btn || (x.dataset.p === page && !x.dataset.k)));
   if (page === 'versions') run(null, list);
@@ -98,17 +104,24 @@ async function who() {
     ['حذف', async () => { await call('removeAccount', { key }); await who(); }]], key === a.active)));
 }
 async function content() {
-  const type = $('ctype').value, name = sel.name, files = await call('content', { name, type });
-  $('ctitle').textContent = 'إصدار ' + name;
-  $('files').replaceChildren(...files.map(file => row(file, [
-    [file.endsWith('.disabled') ? 'تفعيل' : 'تعطيل', async () => { await call('toggleFile', { name, type, file }); await content(); }],
+  const type = $('ctype').value, name = hz ? 'horizon' : sel.name, files = await call('content', { name, type });
+  $('ctitle').textContent = hz ? 'Rust' : 'إصدار ' + name;
+  $('files').replaceChildren(...files.map(({ file, off }) => row((off ? '⛔ ' : '') + file, [
+    [off ? 'تفعيل' : 'تعطيل', async () => { await call('toggleFile', { name, type, file }); await content(); }],
     ['حذف', async () => { if (confirm('تحذف ' + file + '؟')) { await call('deleteFile', { name, type, file }); await content(); } }]])));
   if (!files.length) $('files').append(el('p', '', 'ما فيه ملفات، أضف من جهازك أو من المحل فوق'));
 }
+$$('[data-hz]').forEach(b => b.onclick = () => show('content', document.querySelector('header [data-p=content]'), b.dataset.hz));
+$('hzfolder').onclick = e => run(e.target, () => call('folder', { name: 'horizon' }));
+$('hzhub').onclick = e => run(e.target, () => call('openLink', { url: 'https://playhorizon.dev/mods' }));
+$('opengame').onclick = e => run(e.target, () => call('folder', opts()));
+$('resetsel').onclick = () => { localStorage.removeItem('sel'); log('تم، رجّع تفتح اللانشر'); };
+$('clog').onclick = () => { $('log').textContent = ''; $('status').textContent = ''; };
+$('copylog').onclick = () => navigator.clipboard.writeText($('log').textContent).then(() => log('انتسخ السجل'));
 $('hz').onclick = e => run(e.target, () => call('horizon', {}));
 $('hzsound').onclick = e => run(e.target, () => call('horizon', { fixSound: true }));
 $('ctype').onchange = () => run(null, content);
-$('cadd').onclick = e => run(e.target, async () => { await call('addFiles', { name: sel.name, type: $('ctype').value }); await content(); });
+$('cadd').onclick = e => run(e.target, async () => { await call('addFiles', { name: hz ? 'horizon' : sel.name, type: $('ctype').value }); await content(); });
 $('addnick').onclick = e => run(e.target, async () => { await call('addOffline', { nick: $('nick').value.trim() }); $('nick').value = ''; await who(); });
 $('skin').onclick = e => run(e.target, async () => { if (await call('skin', { ...opts(), variant: $('variant').value })) log('تغير السكن'); });
 $$('[data-p]').forEach(b => b.onclick = () => show(b.dataset.p, b));
@@ -146,8 +159,9 @@ async function home() {
     b.append(img, x.name); b.onclick = () => pick(x.version || x.name, x.name, x.loader, x.ram); return b;
   }));
 }
-async function loadSettings() { const s = await call('settings'); $('tray').checked = s.tray; $('keep').checked = s.keep; }
-for (const key of ['tray', 'keep']) $(key).onchange = e => run(null, () => call('setSettings', { key, value: e.target.checked }));
+async function loadSettings() { const s = await call('settings'); for (const k of ['tray', 'keep', 'hide', 'autocon', 'fullscreen']) $(k).checked = s[k]; for (const k of ['width', 'height', 'jvm']) $(k).value = s[k] || ''; }
+for (const key of ['tray', 'keep', 'hide', 'autocon', 'fullscreen']) $(key).onchange = e => run(null, () => call('setSettings', { key, value: e.target.checked }));
+for (const key of ['width', 'height', 'jvm']) $(key).onchange = e => run(null, () => call('setSettings', { key, value: e.target.value }));
 // أمر falak: اسم الإصدار أو المجلد، وبعده المحمّل اختياري
 async function runArgs([name, loader]) {
   if (!name) return;

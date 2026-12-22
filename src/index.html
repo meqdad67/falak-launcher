@@ -16,7 +16,7 @@ main{flex:1;position:relative}.page{position:absolute;inset:0;overflow:auto;padd
 .ver{text-align:right;padding:12px;gap:12px}.ver img{width:42px}small{display:block;color:var(--mute);font-size:12px}
 .mods{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}.card{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;background:var(--card);border-radius:12px;padding:12px}
 .card img{width:56px;height:56px;border-radius:10px}.card small{height:38px;overflow:hidden}
-.set{max-width:480px;display:grid;gap:16px}.set label{display:grid;gap:6px}pre{direction:ltr;font-size:12px;white-space:pre-wrap;color:var(--mute)}
+.con{height:calc(100vh - 190px);overflow:auto;background:#0a0c10;border:1px solid var(--line);border-radius:12px;padding:12px;margin:0;user-select:text}.set{max-width:480px;display:grid;gap:16px}.set label{display:grid;gap:6px}pre{direction:ltr;font-size:12px;white-space:pre-wrap;color:var(--mute)}
 footer{padding:6px 18px;font-size:12px;color:var(--mute)}progress{width:100%;height:5px;accent-color:var(--go)}#status{height:20px;overflow:hidden}
 #recent{position:absolute;z-index:1;top:18px;left:18px;width:210px;display:grid;gap:8px;background:#12151cd9;border:1px solid var(--line);border-radius:14px;padding:12px}#recent:empty{display:none}#recent button{display:flex;align-items:center;gap:10px;text-align:right}#recent img{width:28px}
 #scene,#bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}#bg[hidden]{display:none}
@@ -45,6 +45,7 @@ header{display:flex}header button,.side button{padding:10px 14px}.hero{margin:14
 <div class="acc"><button data-p="accounts">👤 <b id="who"></b></button></div>
 <button data-p="home" class="on"><img src="assets/grass.png" alt="" width="24">Java Edition</button>
 <button data-p="horizon">⚙️ Rust</button>
+<button data-p="conpage">🖥️ الكونسول</button>
 <button data-p="settings" class="last">الإعدادات</button></aside>
 <div class="body"><header><button data-p="home" class="on">العب</button><button data-p="versions">النسخ</button><button data-p="content">ملفات الإصدار</button><button data-p="mods" data-k="mod">المودات</button><button data-p="mods" data-k="resourcepack">ريسورس باك</button><button data-p="mods" data-k="shader">شيدرز</button><button data-p="mods" data-k="modpack">مودباكات</button></header>
 <main>
@@ -57,13 +58,22 @@ header{display:flex}header button,.side button{padding:10px 14px}.hero{margin:14
 <h3>اسم Offline</h3><div class="row"><input id="nick" maxlength="16" placeholder="الاسم اللي تبيه"><button id="addnick">أضف الاسم</button></div>
 <h3>السكن</h3><div class="row"><select id="variant"><option value="classic">أذرع عادية</option><option value="slim">أذرع نحيفة</option></select><button id="skin">ارفع سكن</button></div></div></section>
 <section class="page" id="horizon" hidden><div class="hz"><h1>وضع Rust</h1><p>ماين كرافت Java مكتوب من جديد بلغة Rust، مبني على مشروع Horizon المفتوح (LGPL): github.com/horizon-rust/horizon</p>
-<p>اضغط العب على طول. يحتاج حساب يملك اللعبة.</p><div class="row"><button id="hz">▶ العب Rust</button><button id="hzsound">أصلح الصوت</button></div></div></section>
+<p>اضغط العب على طول. يحتاج حساب يملك اللعبة.</p><div class="row"><button id="hz">▶ العب Rust</button><button id="hzsound">أصلح الصوت</button></div>
+<h3>ملفات Rust</h3><p>مودات .hmod وريسورس باكات وشيدرز .hshader. المود الجديد يتفعل لحاله.</p>
+<div class="row"><button data-hz="hmod">مودات</button><button data-hz="resourcepack">ريسورس باك</button><button data-hz="shader">شيدرز</button><button id="hzfolder">المجلد</button><button id="hzhub">تصفح المودات (الهب)</button></div></div></section>
 <section class="page" id="settings" hidden><div class="set">
 <label><span>الرام: <b id="ramv"></b></span><input id="ram" type="range" min="2" max="16" value="4"></label>
 <div><input type="checkbox" id="tray"> أيقونة في شريط النظام</div>
 <div><input type="checkbox" id="keep"> تبقى في الشريط لما أقفل النافذة</div>
+<div><input type="checkbox" id="hide"> أخفي اللانشر لما تشتغل اللعبة</div>
+<div><input type="checkbox" id="autocon"> أفتح الكونسول لما أشغّل</div>
+<div><input type="checkbox" id="fullscreen"> ملء الشاشة (Java)</div>
+<label><span>حجم النافذة (Java)، صفر = افتراضي</span><div class="row"><input id="width" type="number" min="0" max="10000" placeholder="العرض"><input id="height" type="number" min="0" max="10000" placeholder="الطول"></div></label>
+<label><span>خيارات JVM إضافية</span><input id="jvm" dir="ltr" placeholder="-Xss4M -Dfoo=bar"></label>
+<div class="row"><button id="opengame">مجلد اللعبة</button><button id="resetsel">صفّر الإصدار المحدد</button></div>
 <small>أمر لينكس: <bdi dir="ltr">falak 1.21.1</bdi> أو <bdi dir="ltr">falak 1.21.1 forge</bdi></small>
-</div><pre id="log"></pre></section>
+</div></section>
+<section class="page" id="conpage" hidden><div class="tools"><h3>الكونسول</h3><button id="clog">مسح</button><button id="copylog">نسخ</button></div><pre id="log" class="con"></pre></section>
 </main>
 <dialog id="new"><h2 id="ntitle"></h2>
 <label>الاسم (إنجليزي)<input id="nname" maxlength="64" dir="ltr"></label>

@@ -64,13 +64,17 @@ const runTool = (cmd, args, opt) => new Promise((ok, no) => {
   p.on('error', no); p.on('close', c => c ? no(new Error(`${path.basename(cmd)} فشل، الكود ${c}`)) : ok());
 });
 // ملفات 26.3 اللي يحتاجها وضع Rust، تتنزل لحالها
-async function gameFiles() {
+async function gameFiles(ver) {
   const list = await json('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
-  const meta = await json(list.versions.find(v => v.id === '26.3').url);
+  const entry = list.versions.find(v => v.id === ver);
+  if (!entry) throw new Error('الإصدار ' + ver + ' غير موجود عند Mojang');
   const have = (url, file, sha1) => fs.existsSync(file) ? null : download(url, file, sha1);
-  const vdir = path.join(root(), 'versions', '26.3'), assets = path.join(root(), 'assets');
-  fs.mkdirSync(vdir, { recursive: true }); fs.writeFileSync(path.join(vdir, '26.3.json'), JSON.stringify(meta));
-  await have(meta.downloads.client.url, path.join(vdir, '26.3.jar'), meta.downloads.client.sha1);
+  const vdir = path.join(root(), 'versions', ver), assets = path.join(root(), 'assets'), vfile = path.join(vdir, ver + '.json');
+  // ملف الإصدار لازم يبقى كما نزله Mojang بالبايت، Horizon يتحقق من بصمته
+  const sha = f => crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex');
+  if (!fs.existsSync(vfile) || sha(vfile) !== entry.sha1) await download(entry.url, vfile, entry.sha1);
+  const meta = JSON.parse(fs.readFileSync(vfile, 'utf8'));
+  await have(meta.downloads.client.url, path.join(vdir, ver + '.jar'), meta.downloads.client.sha1);
   for (const l of meta.libraries) { const a = l.downloads?.artifact; if (a) await have(a.url, inside(path.join(root(), 'libraries'), a.path), a.sha1); }
   const index = path.join(assets, 'indexes', meta.assetIndex.id + '.json');
   await have(meta.assetIndex.url, index, meta.assetIndex.sha1);
@@ -88,7 +92,6 @@ async function horizon({ fixSound }) {
   const nick = off || (await refresh(activeMs(acc) || acc.ms[0])).profile.name;
   const win32 = process.platform === 'win32';
   const folder = win32 ? 'horizon-windows-x64' : 'horizon-linux-x86_64', file = folder + (win32 ? '.zip' : '.tar.gz');
-  const meta = await gameFiles();
   const dir = path.join(root(), 'horizon'), home = path.join(dir, folder);
   const exe = n => path.join(home, n + (win32 ? '.exe' : ''));
   // النسخة المحزومة مع اللانشر تنسخ لمجلد قابل للكتابة، وتتجدد مع كل تحديث
@@ -107,26 +110,32 @@ async function horizon({ fixSound }) {
     await runTool(win32 ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar', ['-xf', archive, '-C', dir]);
     fs.unlinkSync(archive);
   }
+  let lock = {}; try { lock = JSON.parse(fs.readFileSync(path.join(home, 'research-lock.json'), 'utf8')); } catch {}
+  const ver = lock.minecraft?.version || '26.3';
+  const meta = await gameFiles(ver);
   const java = await javaFor(25), bin = path.dirname(java);
   const env = { ...process.env, JAVA_HOME: path.dirname(bin), PATH: bin + path.delimiter + process.env.PATH };
   const ready = path.join(home, '.falak-ready'), from = ['--minecraft-dir', root()];
-  if (!fs.existsSync(ready)) {
+  const stale = !fs.existsSync(ready) || fs.readFileSync(ready, 'utf8') !== ver;
+  if (stale) {
     const server = meta.downloads.server;
-    const jar = path.join(dir, 'server-26.3.jar');
+    const jar = path.join(dir, `server-${ver}.jar`);
     await download(server.url, jar, server.sha1);
     send('أجهز اللعبة، أول مرة تطول...');
     await runTool(exe('horizon-prepare'), ['--prepare', '--server-jar', jar, ...from], { cwd: home, env });
   }
-  if (fixSound || !fs.existsSync(ready)) {
+  if (fixSound || stale) {
     send('أجهز الأصوات...');
     await runTool(exe('horizon-prepare'), ['sounds', ...from], { cwd: home, env });
-    fs.writeFileSync(ready, '');
+    fs.writeFileSync(ready, ver);
   }
   if (fixSound) { send('الأصوات جاهزة'); running = false; return; }
   const res = path.join(home, '.local', 'horizon-client'), saves = instance('horizon');
   fs.mkdirSync(saves, { recursive: true });
+  if (settings().autocon) ui('page', 'conpage');
+  if (settings().hide) win?.hide();
   runTool(exe('horizon-client'), ['--resources', path.join(res, fs.readdirSync(res)[0]), '--name', nick], { cwd: saves, env })
-    .catch(e => send(e.message)).finally(() => { running = false; });
+    .catch(e => send(e.message)).finally(() => { running = false; win?.show(); });
 }
 
 // Forge و NeoForge: ننزل المثبت الرسمي ونشغله، ونرجع اسم النسخة المثبتة
@@ -232,6 +241,8 @@ async function launch({ version, loader, ram, name }) {
       .replaceAll('${classpath_separator}', path.delimiter)
       .replaceAll('${version_name}', custom));
   }
+  const cfg = settings();
+  if (cfg.autocon) ui('page', 'conpage');
   const max = Math.min(Math.max(+ram || 4, 2), Math.max(2, Math.floor(os.totalmem() / 2 ** 30) - 2));
   const client = new Client();
   client.on('progress', p => send(`تحميل ${p.type}: ${p.task}/${p.total}`));
@@ -241,14 +252,16 @@ async function launch({ version, loader, ram, name }) {
     authorization, root: root(), javaPath,
     version: { number: version, type: v.type, custom },
     memory: { max: max + 'G', min: '1G' },
-    customArgs: [...jvmArgs, ...(+meta.javaVersion?.majorVersion >= 17 ? ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50'] : [])],
-    overrides: { gameDirectory }
+    customArgs: [...jvmArgs, ...cfg.jvm.split(/\s+/).filter(Boolean), ...(+meta.javaVersion?.majorVersion >= 17 ? ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50'] : [])],
+    overrides: { gameDirectory },
+    ...(cfg.fullscreen || (cfg.width && cfg.height) ? { window: { width: cfg.width || undefined, height: cfg.height || undefined, fullscreen: cfg.fullscreen } } : {})
   });
   if (!proc) throw new Error('ما اشتغلت اللعبة، شوف السجل');
   running = true;
+  if (cfg.hide) win?.hide();
 }
 
-const folders = { mod: 'mods', resourcepack: 'resourcepacks', shader: 'shaderpacks' };
+const folders = { mod: 'mods', hmod: 'horizon-mods', resourcepack: 'resourcepacks', shader: 'shaderpacks' };
 async function installMod({ slug, version, loader, name, type = 'mod' }, done = new Set()) {
   if (done.has(slug)) return; done.add(slug);
   if (type === 'shader') {
@@ -295,7 +308,7 @@ async function installPack({ slug, file }) {
 const cmdArgs = process.argv.slice(app.isPackaged ? 1 : 2).filter(a => !a.startsWith('-'));
 let pending = cmdArgs, tray = null, quitting = false;
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-function settings() { const d = { tray: true, keep: false }; try { return { ...d, ...JSON.parse(fs.readFileSync(settingsFile())) }; } catch { return d; } }
+function settings() { const d = { tray: true, keep: false, hide: false, autocon: false, fullscreen: false, width: 0, height: 0, jvm: '' }; try { return { ...d, ...JSON.parse(fs.readFileSync(settingsFile())) }; } catch { return d; } }
 function setSettings(x) { fs.writeFileSync(settingsFile(), JSON.stringify({ ...settings(), ...x })); updateTray(); }
 const showWin = () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); };
 const ui = (...msg) => win && !win.isDestroyed() && win.webContents.send('cmd', msg);
@@ -340,9 +353,35 @@ function installCommand() {
   fs.chmodSync(file, 0o755);
 }
 
+// مودات Horizon (.hmod): تتفعل بسطر mod.<id>:true في horizon-mods.txt
+const hmodFile = name => path.join(instance(name), 'horizon-mods.txt');
+function hmodState(name) {
+  const o = {}; try { for (const l of fs.readFileSync(hmodFile(name), 'utf8').split(/\r?\n/)) { const m = /^mod\.([\w.-]+):(true|false)\s*$/.exec(l); if (m) o[m[1]] = m[2] === 'true'; } } catch {}
+  return o;
+}
+function setHmod(name, id, on) {
+  const f = hmodFile(name); let lines = []; try { lines = fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean); } catch {}
+  const key = `mod.${id}:`, i = lines.findIndex(l => l.startsWith(key));
+  if (i < 0) lines.push(key + on); else lines[i] = key + on;
+  fs.writeFileSync(f, lines.join('\n') + '\n');
+}
+function hmodId(name, file) {
+  try {
+    const p = inside(path.join(instance(name), 'horizon-mods'), file);
+    const t = fs.statSync(p).isDirectory() ? fs.readFileSync(path.join(p, 'horizon-mod.toml'), 'utf8') : new AdmZip(p).readAsText('horizon-mod.toml');
+    return /^\s*id\s*=\s*"([\w.-]+)"/m.exec(t)?.[1] || null;
+  } catch { return null; }
+}
+
 const api = {
   settings: () => settings(),
-  setSettings: a => setSettings({ [a.key]: !!a.value }),
+  setSettings: a => {
+    const d = settings(); if (!(a.key in d)) throw new Error('خيار غير معروف');
+    const t = typeof d[a.key];
+    setSettings({ [a.key]: t === 'boolean' ? !!a.value : t === 'number' ? Math.max(0, Math.min(10000, +a.value || 0)) : String(a.value).slice(0, 500) });
+  },
+  openLink: ({ url }) => { if (!/^https:\/\/(playhorizon\.dev|modrinth\.com)\//.test(url)) throw new Error('رابط غير مسموح'); return shell.openExternal(url); },
+  clearLog: () => true,
   pending: () => { const a = pending; pending = []; return a; },
   accounts: () => { const a = loadAcc(); return { ms: a.ms.map(({ id, name }) => ({ id, name })), off: a.off, active: a.active }; },
   login: async () => {
@@ -384,24 +423,31 @@ const api = {
     if (!res.ok) throw new Error('ما انرفع السكن، HTTP ' + res.status);
     return true;
   },
-  content: ({ name, type }) => { const d = path.join(instance(name), folders[type]); return fs.existsSync(d) ? fs.readdirSync(d).filter(f => /\.(jar|zip)(\.disabled)?$/.test(f)) : []; },
+  content: ({ name, type }) => {
+    const d = path.join(instance(name), folders[type]); if (!fs.existsSync(d)) return [];
+    const on = type === 'hmod' ? hmodState(name) : {};
+    return fs.readdirSync(d, { withFileTypes: true })
+      .filter(f => !f.name.startsWith('.') && (f.isDirectory() || /\.(jar|zip|hmod|hshader|hpack)(\.disabled)?$/.test(f.name)))
+      .map(f => ({ file: f.name, off: type === 'hmod' ? on[hmodId(name, f.name)] === false : f.name.endsWith('.disabled') }));
+  },
   toggleFile: ({ name, type, file }) => {
     const p = inside(path.join(instance(name), folders[type]), file);
+    if (type === 'hmod') { const id = hmodId(name, file); if (!id) throw new Error('ما لقيت id المود'); return setHmod(name, id, hmodState(name)[id] === false); }
     fs.renameSync(p, p.endsWith('.disabled') ? p.slice(0, -9) : p + '.disabled');
   },
-  deleteFile: ({ name, type, file }) => fs.rmSync(inside(path.join(instance(name), folders[type]), file)),
+  deleteFile: ({ name, type, file }) => fs.rmSync(inside(path.join(instance(name), folders[type]), file), { recursive: true }),
   horizon: async a => { if (running) throw new Error('اللعبة شغالة'); running = true; try { await horizon(a); } catch (e) { running = false; throw e; } },
   versions: async () => (await json('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json')).versions.map(v => ({ id: v.id, type: v.type })),
   search: async ({ query, type, version, offset = 0 }) => { const r = await json('https://api.modrinth.com/v2/search?' + new URLSearchParams({ query, limit: 40, offset, index: query ? 'relevance' : 'downloads',
     facets: JSON.stringify([[`project_type:${type}`], ...(type !== 'modpack' ? [[`versions:${version}`]] : [])]) })); return { total: r.total_hits, hits: r.hits.map(h => ({ slug: h.slug, title: h.title, desc: h.description, icon: h.icon_url, banner: h.featured_gallery || h.gallery?.[0], downloads: h.downloads })) }; },
   mod: a => installMod(a), pack: installPack,
   addFiles: async ({ name, type }) => {
-    const ext = type === 'mod' ? 'jar' : type === 'modpack' ? 'mrpack' : 'zip';
-    const r = await dialog.showOpenDialog(win, { properties: ['openFile', ...(type === 'modpack' ? [] : ['multiSelections'])], filters: [{ name: ext, extensions: [ext] }] });
+    const ext = type === 'mod' ? ['jar'] : type === 'hmod' ? ['hmod'] : type === 'modpack' ? ['mrpack'] : type === 'shader' && name === 'horizon' ? ['hshader', 'zip'] : ['zip'];
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', ...(type === 'modpack' ? [] : ['multiSelections'])], filters: [{ name: ext.join(', '), extensions: ext }] });
     if (r.canceled) return null;
     if (type === 'modpack') return installPack({ file: r.filePaths[0] });
     const dir = path.join(instance(name), folders[type]); fs.mkdirSync(dir, { recursive: true });
-    for (const f of r.filePaths) fs.copyFileSync(f, path.join(dir, path.basename(f)));
+    for (const f of r.filePaths) { fs.copyFileSync(f, path.join(dir, path.basename(f))); if (type === 'hmod') { const id = hmodId(name, path.basename(f)); if (id) setHmod(name, id, true); } }
     return { count: r.filePaths.length };
   },
   create: ({ name, version, loader, ram }) => {
