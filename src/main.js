@@ -83,9 +83,9 @@ async function gameFiles() {
 }
 async function horizon({ fixSound }) {
   const acc = loadAcc();
-  if (!acc.ms.length) throw new Error('سجل دخول مايكروسوفت أول من صفحة الحسابات');
-  const mc = await refresh(activeMs(acc) || acc.ms[0]);
-  const nick = acc.active?.startsWith('off:') ? acc.active.slice(4) : mc.profile.name;
+  if (!acc.ms.length && !acc.off.length) throw new Error('أضف اسم Offline من صفحة الحسابات');
+  const off = acc.active?.startsWith('off:') ? acc.active.slice(4) : (!acc.ms.length && acc.off[0]);
+  const nick = off || (await refresh(activeMs(acc) || acc.ms[0])).profile.name;
   const win32 = process.platform === 'win32';
   const folder = win32 ? 'horizon-windows-x64' : 'horizon-linux-x86_64', file = folder + (win32 ? '.zip' : '.tar.gz');
   const meta = await gameFiles();
@@ -196,8 +196,8 @@ async function installForge(mc, loader, javaPath, pinned) {
 
 async function launch({ version, loader, ram, name }) {
   const acc = loadAcc();
-  if (!acc.ms.length) throw new Error('سجل دخول مايكروسوفت أول من صفحة الحسابات');
-  const offline = acc.active?.startsWith('off:') && acc.active.slice(4);
+  if (!acc.ms.length && !acc.off.length) throw new Error('أضف اسم Offline من صفحة الحسابات');
+  const offline = acc.active?.startsWith('off:') ? acc.active.slice(4) : (!acc.ms.length && acc.off[0]);
   const authorization = offline ? await Authenticator.getAuth(offline) : (await refresh(activeMs(acc) || acc.ms[0])).mclc();
 
   const list = await json('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
@@ -308,7 +308,7 @@ function updateTray() {
     tray.setToolTip('Falak Launcher'); tray.on('click', showWin);
   }
   const acc = api.accounts(), have = api.installed();
-  const accounts = [...acc.ms.map(x => ['ms:' + x.id, x.name]), ...(acc.ms.length ? acc.off.map(n => ['off:' + n, n + ' (Offline)']) : [])];
+  const accounts = [...acc.ms.map(x => ['ms:' + x.id, x.name]), ...acc.off.map(n => ['off:' + n, n + ' (Offline)'])];
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'افتح فلك', click: showWin },
     { label: '▶ العب', click: () => ui('play') },
@@ -352,20 +352,19 @@ const api = {
   useAccount: ({ key }) => { const a = loadAcc(); a.active = key; saveAcc(a); },
   addOffline: ({ nick }) => {
     const a = loadAcc();
-    if (!a.ms.length) throw new Error('لازم تسجل مرة بحساب يملك اللعبة');
     if (!/^\w{3,16}$/.test(nick)) throw new Error('الاسم: 3 إلى 16 حرف إنجليزي أو رقم أو _');
     a.off = [...new Set([...a.off, nick])]; a.active = 'off:' + nick; saveAcc(a);
   },
   removeAccount: ({ key }) => {
     const a = loadAcc();
     a.ms = a.ms.filter(x => 'ms:' + x.id !== key); a.off = a.off.filter(n => 'off:' + n !== key);
-    if (a.active === key) a.active = a.ms[0] ? 'ms:' + a.ms[0].id : null;
+    if (a.active === key) a.active = a.ms[0] ? 'ms:' + a.ms[0].id : a.off[0] ? 'off:' + a.off[0] : null;
     saveAcc(a);
   },
   skin: async ({ variant, version, loader, name }) => {
     const acc = loadAcc(), user = activeMs(acc) || acc.ms[0];
-    if (!user) throw new Error('تغيير السكن يحتاج تسجيل بحساب مايكروسوفت');
-    const offline = acc.active?.startsWith('off:') && acc.active.slice(4);
+    const offline = acc.active?.startsWith('off:') ? acc.active.slice(4) : (!user && acc.off[0]);
+    if (!user && !offline) throw new Error('أضف اسم Offline أول');
     if (offline && loader === 'vanilla') throw new Error('سكن Offline يحتاج محمّل مودات، مو Vanilla');
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Skin', extensions: ['png'] }] });
     if (r.canceled) return false;

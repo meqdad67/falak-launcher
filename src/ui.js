@@ -91,8 +91,8 @@ function row(label, actions, on) {
 }
 async function who() {
   const a = await call('accounts');
-  const items = [...a.ms.map(x => ['ms:' + x.id, x.name, 'مايكروسوفت']), ...(a.ms.length ? a.off.map(n => ['off:' + n, n, 'Offline']) : [])];
-  $('who').textContent = items.find(x => x[0] === a.active)?.[1] || 'سجل دخول';
+  const items = [...a.ms.map(x => ['ms:' + x.id, x.name, 'مايكروسوفت']), ...a.off.map(n => ['off:' + n, n, 'Offline'])];
+  $('who').textContent = items.find(x => x[0] === a.active)?.[1] || 'أضف اسم';
   $('accs').replaceChildren(...items.map(([key, name, kind]) => row(`${name} (${kind})`, [
     ['استخدم', async () => { await call('useAccount', { key }); await who(); }],
     ['حذف', async () => { await call('removeAccount', { key }); await who(); }]], key === a.active)));
