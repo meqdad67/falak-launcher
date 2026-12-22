@@ -35,6 +35,11 @@ footer{padding:6px 18px;font-size:12px;color:var(--mute)}progress{width:100%;hei
 .side{background:linear-gradient(#141a29,#0b0d12)}h1{text-shadow:0 4px 18px #000a}
 .hero{background:#10131bb3;backdrop-filter:blur(14px);border-top:1px solid #ffffff1f}#play{background:linear-gradient(#56cf5f,#2f9639);text-shadow:0 2px 3px #0008;box-shadow:0 8px 30px #3fae4966;letter-spacing:1px}#play:hover{filter:brightness(1.12)}
 #recent{backdrop-filter:blur(12px);background:#10131b99}button{transition:.15s}
+dialog{width:360px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:24px;box-shadow:0 30px 80px #000c}dialog::backdrop{background:#000a;backdrop-filter:blur(4px)}
+dialog[open]{display:grid;gap:14px}dialog h2{margin:0}dialog label{display:grid;gap:6px}dialog input,dialog select{background:var(--bg)}dialog input[type=checkbox]{vertical-align:middle}#nerr{color:#ff8a80}
+#nok{flex:1;background:var(--go);border:0;font-weight:700}
+.ver{background:var(--card);border-radius:14px}.ver:hover{border-color:var(--go);transform:translateY(-2px)}
+header{display:flex}header button,.side button{padding:10px 14px}.hero{margin:14px;border-radius:18px;border:1px solid #ffffff1f}#play{margin-top:0;border-radius:14px}#recent{border-radius:18px}
 </style>
 <aside class="side"><div class="logo"><img src="assets/grass.png" alt="">فلك</div>
 <div class="acc"><button data-p="accounts">👤 <b id="who"></b></button></div>
@@ -45,7 +50,7 @@ footer{padding:6px 18px;font-size:12px;color:var(--mute)}progress{width:100%;hei
 <main>
 <section class="page" id="home"><canvas id="scene"></canvas><img id="bg" alt="" hidden><aside id="recent"></aside><div class="hero"><button id="change"><b id="title"></b><span id="sub"></span></button><button id="play">العب</button>
 <div class="extra"><select id="loader"><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option><option value="vanilla">Vanilla</option></select><button id="ess">نزّل الأساسيات</button><button id="folder">المجلد</button><button id="pickbg">خلفية</button></div></div></section>
-<section class="page" id="versions" hidden><div class="tools chips"><button data-t="release" class="on">رسمية</button><button data-t="snapshot">Snapshot</button><button data-t="old_beta">Beta</button><button data-t="old_alpha">Alpha</button><button data-t="pack">مودباكاتي</button><input id="vq" placeholder="دوّر على إصدار"></div><div class="grid" id="grid"></div></section>
+<section class="page" id="versions" hidden><div class="tools chips"><button data-t="release" class="on">رسمية</button><button data-t="snapshot">Snapshot</button><button data-t="old_beta">Beta</button><button data-t="old_alpha">Alpha</button><button data-t="pack">إصداراتي</button><input id="vq" placeholder="دوّر على إصدار"></div><div class="grid" id="grid"></div></section>
 <section class="page" id="mods" hidden><div class="tools"><input id="query" placeholder="ابحث في Modrinth"><button id="search">بحث</button><button id="add">أضف من جهازك</button></div><div class="grid mods" id="results"></div><p id="count"></p><button id="more" hidden>المزيد</button></section>
 <section class="page" id="content" hidden><div class="tools"><h3 id="ctitle"></h3><select id="ctype"><option value="mod">مودات</option><option value="resourcepack">ريسورس باك</option><option value="shader">شيدرز</option></select><button id="cadd">أضف من جهازك</button></div><div id="files" class="list"></div></section>
 <section class="page" id="accounts" hidden><div class="set"><h3>حساباتك</h3><div id="accs" class="list"></div><button id="login">+ حساب مايكروسوفت</button>
@@ -55,6 +60,16 @@ footer{padding:6px 18px;font-size:12px;color:var(--mute)}progress{width:100%;hei
 <p>اضغط العب على طول. يحتاج حساب يملك اللعبة.</p><div class="row"><button id="hz">▶ العب Rust</button><button id="hzsound">أصلح الصوت</button></div></div></section>
 <section class="page" id="settings" hidden><div class="set">
 <label><span>الرام: <b id="ramv"></b></span><input id="ram" type="range" min="2" max="16" value="4"></label>
+<div><input type="checkbox" id="tray"> أيقونة في شريط النظام</div>
+<div><input type="checkbox" id="keep"> تبقى في الشريط لما أقفل النافذة</div>
+<small>أمر لينكس: <bdi dir="ltr">falak 1.21.1</bdi> أو <bdi dir="ltr">falak 1.21.1 forge</bdi></small>
 </div><pre id="log"></pre></section>
-</main><footer><progress id="prog" value="0" max="1"></progress><div id="status">جاهز</div></footer>
+</main>
+<dialog id="new"><h2 id="ntitle"></h2>
+<label>الاسم (إنجليزي)<input id="nname" maxlength="64" dir="ltr"></label>
+<label>المحمّل<select id="nloader"><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option><option value="vanilla">Vanilla</option></select></label>
+<label><span>الرام: <b id="nramv"></b></span><input id="nram" type="range" min="2" max="16"></label>
+<div><input type="checkbox" id="ness"> نزّل مودات الأساسيات</div>
+<small id="nerr"></small>
+<div class="row"><button id="nok">إنشاء</button><button id="ncancel">إلغاء</button></div></dialog><footer><progress id="prog" value="0" max="1"></progress><div id="status">جاهز</div></footer>
 </div><script src="scene.js"></script><script src="ui.js"></script></html>

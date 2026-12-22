@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, shell, dialog, Tray, Menu, nativeImage } = require('electron');
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
 const { Client, Authenticator } = require('minecraft-launcher-core');
@@ -9,7 +9,7 @@ const { autoUpdater } = require('electron-updater');
 let win, running = false;
 const root = () => path.join(app.getPath('userData'), 'minecraft');
 const UA = { 'User-Agent': 'FalakLauncher/1.0' };
-const send = m => win && !win.isDestroyed() && win.webContents.send('log', String(m));
+const send = m => { if (process.stdout.isTTY) console.log(String(m)); if (win && !win.isDestroyed()) win.webContents.send('log', String(m)); };
 async function get(url) { const r = await fetch(url, { headers: UA }); if (!r.ok) throw new Error(`HTTP ${r.status}: ${url}`); return r; }
 const json = async u => (await get(u)).json();
 async function download(url, file, sha1) {
@@ -291,7 +291,59 @@ async function installPack({ slug, file }) {
   return { name, version: d.minecraft, loader };
 }
 
+// أيقونة الشريط (جنب الواي فاي والصوت) وأمر falak
+const cmdArgs = process.argv.slice(app.isPackaged ? 1 : 2).filter(a => !a.startsWith('-'));
+let pending = cmdArgs, tray = null, quitting = false;
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+function settings() { const d = { tray: true, keep: false }; try { return { ...d, ...JSON.parse(fs.readFileSync(settingsFile())) }; } catch { return d; } }
+function setSettings(x) { fs.writeFileSync(settingsFile(), JSON.stringify({ ...settings(), ...x })); updateTray(); }
+const showWin = () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); };
+const ui = (...msg) => win && !win.isDestroyed() && win.webContents.send('cmd', msg);
+const page = p => () => { showWin(); ui('page', p); };
+function updateTray() {
+  const s = settings();
+  if (!s.tray) { tray?.destroy(); tray = null; return showWin(); }
+  if (!tray) {
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'grass.png')).resize({ width: 22, height: 22 }));
+    tray.setToolTip('Falak Launcher'); tray.on('click', showWin);
+  }
+  const acc = api.accounts(), have = api.installed();
+  const accounts = [...acc.ms.map(x => ['ms:' + x.id, x.name]), ...(acc.ms.length ? acc.off.map(n => ['off:' + n, n + ' (Offline)']) : [])];
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'افتح فلك', click: showWin },
+    { label: '▶ العب', click: () => ui('play') },
+    { label: 'إصداراتي', enabled: have.length > 0, submenu: have.map(x => ({ label: x.name, click: () => ui('run', x.name) })) },
+    { label: 'الحساب', enabled: accounts.length > 0, submenu: accounts.map(([key, label]) => ({ label, type: 'radio', checked: key === acc.active,
+      click: () => { api.useAccount({ key }); updateTray(); ui('accounts'); } })) },
+    { type: 'separator' },
+    { label: 'النسخ', click: page('versions') },
+    { label: 'ملفات الإصدار', click: page('content') },
+    { label: 'المودات', click: page('mods') },
+    { label: 'الحسابات', click: page('accounts') },
+    { label: 'الإعدادات', click: page('settings') },
+    { label: 'مجلد اللعبة', click: () => { fs.mkdirSync(root(), { recursive: true }); shell.openPath(root()); } },
+    { type: 'separator' },
+    { label: 'ابق هنا لما أقفل النافذة', type: 'checkbox', checked: s.keep, click: i => { setSettings({ keep: i.checked }); ui('settings'); } },
+    { label: 'إخفاء هذي الأيقونة', click: () => { setSettings({ tray: false }); ui('settings'); } },
+    { label: 'شيّك على التحديثات', enabled: app.isPackaged, click: () => autoUpdater.checkForUpdates().catch(e => send(e.message)) },
+    { label: 'خروج', click: () => app.quit() }
+  ]));
+}
+// لينكس: يضيف أمر falak للطرفية
+function installCommand() {
+  const target = process.env.APPIMAGE;
+  if (process.platform !== 'linux' || !target) return;
+  const file = path.join(os.homedir(), '.local', 'bin', 'falak'), mark = '# falak-launcher';
+  if (fs.existsSync(file) && !fs.readFileSync(file, 'utf8').includes(mark)) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `#!/bin/sh\n${mark}\nexec '${target.replaceAll("'", "'\\''")}' "$@"\n`);
+  fs.chmodSync(file, 0o755);
+}
+
 const api = {
+  settings: () => settings(),
+  setSettings: a => setSettings({ [a.key]: !!a.value }),
+  pending: () => { const a = pending; pending = []; return a; },
   accounts: () => { const a = loadAcc(); return { ms: a.ms.map(({ id, name }) => ({ id, name })), off: a.off, active: a.active }; },
   login: async () => {
     const mc = await msAuth(await new Auth('select_account').launch('electron'));
@@ -353,6 +405,13 @@ const api = {
     for (const f of r.filePaths) fs.copyFileSync(f, path.join(dir, path.basename(f)));
     return { count: r.filePaths.length };
   },
+  create: ({ name, version, loader, ram }) => {
+    const file = path.join(instance(name), 'falak.json');
+    let old = {}; try { old = JSON.parse(fs.readFileSync(file)); } catch {}
+    if (old.version && old.version !== version) throw new Error('الاسم مستخدم لإصدار ' + old.version);
+    fs.mkdirSync(instance(name), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ ...old, version, loader, ram }));
+  },
   installed: () => {
     const dir = path.join(root(), 'instances');
     return !fs.existsSync(dir) ? [] : fs.readdirSync(dir).map(name => {
@@ -375,24 +434,29 @@ const api = {
   launch: async a => { if (running) throw new Error('اللعبة شغالة'); running = true; try { await launch(a); } catch (e) { running = false; throw e; } }
 };
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!app.requestSingleInstanceLock({ args: cmdArgs })) app.quit();
 else app.whenReady().then(() => {
   for (const [k, f] of Object.entries(api)) ipcMain.handle(k, async (_e, a) => {
     try { return { ok: await f(a) }; } catch (e) { return { error: e.message || String(e) }; }
+    finally { if (tray && !['settings', 'search', 'versions'].includes(k)) updateTray(); }
   });
   win = new BrowserWindow({ width: 1100, height: 700, minWidth: 940, minHeight: 620, autoHideMenuBar: true, backgroundColor: '#0d1020',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.loadFile(path.join(__dirname, 'index.html'));
+  win.on('close', e => { const s = settings(); if (!quitting && s.tray && s.keep) { e.preventDefault(); win.hide(); } });
+  try { updateTray(); } catch (e) { console.error(e); }
+  try { installCommand(); } catch (e) { console.error(e); }
   if (app.isPackaged) {
     autoUpdater.on('download-progress', p => send(`تحديث اللانشر: ${Math.round(p.percent)}/100`));
     autoUpdater.on('update-downloaded', async i => {
       const { response } = await dialog.showMessageBox(win, { message: `التحديث ${i.version} جاهز`, buttons: ['أعد التشغيل الآن', 'بعدين'], cancelId: 1 });
-      if (response === 0 && !running) autoUpdater.quitAndInstall();
+      if (response === 0 && !running) { quitting = true; autoUpdater.quitAndInstall(); }
     });
     autoUpdater.checkForUpdates().catch(e => send('ما قدرت أشيّك على التحديثات: ' + e.message));
   }
 });
-app.on('second-instance', () => win?.focus());
+app.on('second-instance', (_e, _argv, _cwd, data) => { if (data?.args?.length) ui('args', data.args); else showWin(); });
+app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => app.quit());

@@ -9,18 +9,18 @@ falak.onLog(log);
 async function run(btn, f) { if (btn) btn.disabled = true; try { await f(); } catch (e) { log('خطأ: ' + e.message); } finally { if (btn) btn.disabled = false; } }
 const old = () => !!all.find(v => v.id === sel.version)?.type.startsWith('old_');
 const opts = () => ({ version: sel.version, name: sel.name, loader: old() ? 'vanilla' : sel.loader || $('loader').value,
-  ram: $('ram').value });
+  ram: sel.ram || $('ram').value });
 function paint() {
   $('title').textContent = sel.name === sel.version ? 'Minecraft ' + sel.version : sel.name;
   $('loader').disabled = !!sel.loader;
-  $('sub').textContent = `${opts().loader}، مجلد ${sel.name}`; $('ramv').textContent = $('ram').value + ' GB';
+  $('sub').textContent = `${sel.version} · ${opts().loader} · ${opts().ram} GB`; $('ramv').textContent = $('ram').value + ' GB';
 }
 async function backdrop() {
   const name = sel.name; drawScene($('scene'), sel.version); $('bg').hidden = true;
   const url = await call('shot', { name });
   if (url && name === sel.name) { $('bg').src = url; $('bg').hidden = false; }
 }
-function pick(version, name = version, loader) { sel = { version, name, loader }; localStorage.setItem('sel', JSON.stringify(sel)); paint(); run(null, backdrop); }
+function pick(version, name = version, loader, ram) { sel = { version, name, loader, ram }; localStorage.setItem('sel', JSON.stringify(sel)); paint(); run(null, backdrop); }
 function show(page, btn = document.querySelector(`header [data-p=${page}]`)) {
   $$('.page').forEach(x => x.hidden = x.id !== page);
   $$('[data-p]').forEach(x => x.classList.toggle('on', x === btn || (x.dataset.p === page && !x.dataset.k)));
@@ -36,12 +36,32 @@ async function list() {
   $('grid').replaceChildren(...items.filter(v => v.id.includes(q)).map(v => {
     const b = el('button', 'ver'), img = new Image(), text = el('span');
     img.src = `assets/${icons[v.type]}.png`; img.alt = '';
-    text.append(el('b', '', v.id), el('small', '', v.pack ? v.pack.version : have.some(x => x.name === v.id) ? 'له مجلد' : ''));
+    text.append(el('b', '', v.id), el('small', '', v.pack ? `${v.pack.version} · ${v.pack.loader}` : have.some(x => x.name === v.id) ? 'موجود' : ''));
     b.append(img, text);
-    b.onclick = () => { v.pack ? pick(v.pack.version, v.id, v.pack.loader) : pick(v.id); show('home'); };
+    b.onclick = () => { if (!v.pack) return ask(v, have); pick(v.pack.version, v.id, v.pack.loader, v.pack.ram); show('home'); };
     return b;
   }));
   if (!$('grid').children.length) $('grid').append(el('p', '', 'ما فيه شي هنا للحين'));
+}
+// نافذة اختيار الإصدار: الاسم والمحمّل والرام
+function ask(v, have) {
+  const x = have.find(i => i.name === v.id), vanilla = v.type.startsWith('old_');
+  $('ntitle').textContent = 'Minecraft ' + v.id;
+  $('nname').value = v.id;
+  $('nloader').value = vanilla ? 'vanilla' : x?.loader || $('loader').value; $('nloader').disabled = vanilla;
+  $('nram').value = x?.ram || $('ram').value; $('nramv').textContent = $('nram').value + ' GB';
+  $('ness').checked = false;
+  $('nram').oninput = () => { $('nramv').textContent = $('nram').value + ' GB'; };
+  $('ncancel').onclick = () => $('new').close();
+  $('nok').onclick = e => run(e.target, async () => {
+    const d = { name: $('nname').value.trim(), version: v.id, loader: $('nloader').value, ram: $('nram').value };
+    $('nerr').textContent = '';
+    try { await call('create', d); } catch (err) { $('nerr').textContent = err.message; return; }
+    const ess = $('ness').checked && d.loader !== 'vanilla';
+    $('new').close(); pick(d.version, d.name, d.loader, d.ram); show('home'); await home();
+    if (ess) $('ess').click();
+  });
+  $('nerr').textContent = ''; $('new').showModal();
 }
 let offset = 0;
 async function search(more) {
@@ -123,12 +143,33 @@ async function home() {
   const have = await call('installed');
   $('recent').replaceChildren(...(have.length ? [el('b', '', 'مجلداتك')] : []), ...have.slice(0, 6).map(x => {
     const b = el('button'), img = new Image(); img.src = 'assets/grass.png'; img.alt = '';
-    b.append(img, x.name); b.onclick = () => pick(x.version || x.name, x.name, x.loader); return b;
+    b.append(img, x.name); b.onclick = () => pick(x.version || x.name, x.name, x.loader, x.ram); return b;
   }));
 }
+async function loadSettings() { const s = await call('settings'); $('tray').checked = s.tray; $('keep').checked = s.keep; }
+for (const key of ['tray', 'keep']) $(key).onchange = e => run(null, () => call('setSettings', { key, value: e.target.checked }));
+// أمر falak: اسم الإصدار أو المجلد، وبعده المحمّل اختياري
+async function runArgs([name, loader]) {
+  if (!name) return;
+  const x = (await call('installed')).find(i => i.name === name);
+  if (x?.version) pick(x.version, x.name, x.loader, x.ram);
+  else if (all.some(v => v.id === name)) pick(name);
+  else throw new Error('ما فيه إصدار اسمه ' + name);
+  if (loader && !['vanilla', 'fabric', 'forge', 'neoforge', 'quilt'].includes(loader)) throw new Error('محمّل غير معروف: ' + loader);
+  show('home'); await call('launch', { ...opts(), ...(loader ? { loader } : {}) });
+}
+falak.onCmd(([action, value]) => run(null, async () => {
+  if (action === 'play') await call('launch', opts());
+  if (action === 'run') await runArgs([value]);
+  if (action === 'args') await runArgs(value);
+  if (action === 'page') show(value, value === 'mods' ? document.querySelector('[data-k=mod]') : undefined);
+  if (action === 'settings') await loadSettings();
+  if (action === 'accounts') await who();
+}));
 window.onfocus = () => run(null, home);
 run(null, async () => {
   await home(); await who(); all = await call('versions');
   const s = JSON.parse(localStorage.getItem('sel') || 'null');
-  s?.version ? pick(s.version, s.name, s.loader) : pick(all.find(v => v.type === 'release').id);
+  s?.version ? pick(s.version, s.name, s.loader, s.ram) : pick(all.find(v => v.type === 'release').id);
+  await loadSettings(); await runArgs(await call('pending'));
 });
