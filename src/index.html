@@ -44,7 +44,7 @@ footer{padding:6px 18px;font-size:12px;color:var(--mute)}progress{width:100%;hei
 <div class="body"><header><button data-p="home" class="on">العب</button><button data-p="versions">النسخ</button><button data-p="content">ملفات الإصدار</button><button data-p="mods" data-k="mod">المودات</button><button data-p="mods" data-k="resourcepack">ريسورس باك</button><button data-p="mods" data-k="shader">شيدرز</button><button data-p="mods" data-k="modpack">مودباكات</button></header>
 <main>
 <section class="page" id="home"><canvas id="scene"></canvas><img id="bg" alt="" hidden><aside id="recent"></aside><div class="hero"><button id="change"><b id="title"></b><span id="sub"></span></button><button id="play">العب</button>
-<div class="extra"><button id="ess">نزّل الأساسيات</button><button id="folder">المجلد</button><button id="pickbg">خلفية</button></div></div></section>
+<div class="extra"><select id="loader"><option value="fabric">Fabric</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option><option value="quilt">Quilt</option><option value="vanilla">Vanilla</option></select><button id="ess">نزّل الأساسيات</button><button id="folder">المجلد</button><button id="pickbg">خلفية</button></div></div></section>
 <section class="page" id="versions" hidden><div class="tools chips"><button data-t="release" class="on">رسمية</button><button data-t="snapshot">Snapshot</button><button data-t="old_beta">Beta</button><button data-t="old_alpha">Alpha</button><button data-t="pack">مودباكاتي</button><input id="vq" placeholder="دوّر على إصدار"></div><div class="grid" id="grid"></div></section>
 <section class="page" id="mods" hidden><div class="tools"><input id="query" placeholder="ابحث في Modrinth"><button id="search">بحث</button><button id="add">أضف من جهازك</button></div><div class="grid mods" id="results"></div><p id="count"></p><button id="more" hidden>المزيد</button></section>
 <section class="page" id="content" hidden><div class="tools"><h3 id="ctitle"></h3><select id="ctype"><option value="mod">مودات</option><option value="resourcepack">ريسورس باك</option><option value="shader">شيدرز</option></select><button id="cadd">أضف من جهازك</button></div><div id="files" class="list"></div></section>
@@ -54,7 +54,6 @@ footer{padding:6px 18px;font-size:12px;color:var(--mute)}progress{width:100%;hei
 <section class="page" id="horizon" hidden><div class="hz"><h1>وضع Rust</h1><p>ماين كرافت Java مكتوب من جديد بلغة Rust، مبني على مشروع Horizon المفتوح (LGPL): github.com/horizon-rust/horizon</p>
 <p>اضغط العب على طول. يحتاج حساب يملك اللعبة.</p><div class="row"><button id="hz">▶ العب Rust</button><button id="hzsound">أصلح الصوت</button></div></div></section>
 <section class="page" id="settings" hidden><div class="set">
-<label>المحمّل<select id="loader"><option value="fabric">Fabric</option><option value="quilt">Quilt</option><option value="vanilla">Vanilla</option></select></label>
 <label><span>الرام: <b id="ramv"></b></span><input id="ram" type="range" min="2" max="16" value="4"></label>
 </div><pre id="log"></pre></section>
 </main><footer><progress id="prog" value="0" max="1"></progress><div id="status">جاهز</div></footer>

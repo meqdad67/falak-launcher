@@ -129,6 +129,71 @@ async function horizon({ fixSound }) {
     .catch(e => send(e.message)).finally(() => { running = false; });
 }
 
+// Forge و NeoForge: ننزل المثبت الرسمي ونشغله، ونرجع اسم النسخة المثبتة
+const FORGE = 'https://maven.minecraftforge.net/';
+async function forgeInstaller(mc, loader, pinned) {
+  const file = path.join(root(), 'installers', `${loader}-${mc}-${pinned || 'auto'}.jar`);
+  if (loader === 'neoforge') {
+    const base = 'https://maven.neoforged.net/';
+    let v = pinned;
+    if (!v) {
+      const p = mc.split('.');
+      const prefix = p[0] === '1' ? `${p[1]}.${p[2] || 0}.` : `${p[0]}.${p[1]}.${p[2] || 0}.`;
+      const all = (await json(base + 'api/maven/versions/releases/net/neoforged/neoforge')).versions.filter(x => x.startsWith(prefix) && !x.includes('+'));
+      v = all.filter(x => !x.includes('-')).pop() || all.pop();
+    }
+    if (!v) return null;
+    await download(`${base}releases/net/neoforged/neoforge/${v}/neoforge-${v}-installer.jar`, file);
+    return file;
+  }
+  let v = pinned;
+  if (!v) {
+    const { promos } = await json('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+    v = promos[mc + '-recommended'] || promos[mc + '-latest'];
+  }
+  if (!v) return null;
+  for (const full of [`${mc}-${v}`, `${mc}-${v}-${mc}`]) {
+    try { await download(`${FORGE}net/minecraftforge/forge/${full}/forge-${full}-installer.jar`, file); return file; }
+    catch (e) { if (!/HTTP 404/.test(e.message)) throw e; }
+  }
+  return null;
+}
+async function installForge(mc, loader, javaPath, pinned) {
+  const stamp = path.join(root(), 'installers', `${loader}-${mc}-${pinned || 'auto'}.txt`);
+  const jsonOf = id => path.join(root(), 'versions', id, id + '.json');
+  if (fs.existsSync(stamp)) { const id = fs.readFileSync(stamp, 'utf8'); if (fs.existsSync(jsonOf(id))) return id; }
+  send(`أثبت ${loader}، أول مرة تطول...`);
+  const jar = await forgeInstaller(mc, loader, pinned);
+  if (!jar) return null;
+  const zip = new AdmZip(jar), profile = JSON.parse(zip.readAsText('install_profile.json'));
+  let id;
+  if (profile.versionInfo) { // المثبت القديم (1.11 وتحت)
+    const info = profile.versionInfo; id = safe(info.id);
+    info.libraries = info.libraries.filter(l => l.clientreq !== false);
+    for (const l of info.libraries) {
+      const [g, a, ver] = l.name.split(':'), rel = `${g.replace(/\./g, '/')}/${a}/${ver}/${a}-${ver}.jar`;
+      const out = inside(path.join(root(), 'libraries'), rel);
+      delete l.url;
+      if (fs.existsSync(out)) continue;
+      if (l.name === profile.install.path) {
+        fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, zip.readFile(profile.install.filePath)); continue;
+      }
+      let ok = false;
+      for (const base of ['https://libraries.minecraft.net/', FORGE, 'https://repo1.maven.org/maven2/'])
+        if (!ok) try { await download(base + rel, out); ok = true; } catch (e) { if (!/HTTP 40[34]/.test(e.message)) throw e; }
+      if (!ok) throw new Error('ما لقيت مكتبة ' + l.name);
+    }
+    fs.mkdirSync(path.dirname(jsonOf(id)), { recursive: true }); fs.writeFileSync(jsonOf(id), JSON.stringify(info));
+  } else {
+    id = safe(JSON.parse(zip.readAsText('version.json')).id);
+    const profiles = path.join(root(), 'launcher_profiles.json');
+    if (!fs.existsSync(profiles)) fs.writeFileSync(profiles, '{"profiles":{}}');
+    await runTool(javaPath, ['-jar', jar, '--installClient', root()], { cwd: path.dirname(jar) });
+  }
+  fs.writeFileSync(stamp, id);
+  return id;
+}
+
 async function launch({ version, loader, ram, name }) {
   const acc = loadAcc();
   if (!acc.ms.length) throw new Error('سجل دخول مايكروسوفت أول من صفحة الحسابات');
@@ -139,20 +204,34 @@ async function launch({ version, loader, ram, name }) {
   const v = list.versions.find(x => x.id === version);
   if (!v) throw new Error('إصدار غير معروف');
   const meta = await json(v.url);
-  let custom;
-  if (loader !== 'vanilla') {
+  const gameDirectory = instance(name); fs.mkdirSync(gameDirectory, { recursive: true });
+  const javaPath = await javaFor(meta.javaVersion?.majorVersion || 8);
+  let custom, pack = {};
+  try { pack = JSON.parse(fs.readFileSync(path.join(gameDirectory, 'falak.json'))); } catch {}
+  if (loader === 'forge' || loader === 'neoforge') {
+    const pinned = pack.version === version && pack.loader === loader ? pack.loaderVersion : undefined;
+    custom = await installForge(version, loader, javaPath, pinned);
+    if (!custom) send(`${loader} ما يدعم ${version}، بشغلها Vanilla`);
+  } else if (loader !== 'vanilla') {
     const base = loader === 'quilt' ? 'https://meta.quiltmc.org/v3' : 'https://meta.fabricmc.net/v2';
     const loaders = await json(`${base}/versions/loader/${version}`).catch(e => { if (/HTTP (400|404)/.test(e.message)) return []; throw e; });
     if (loaders.length) {
-    const l = loaders.find(x => x.loader.stable) || loaders.find(x => !x.loader.version.includes('beta')) || loaders[0];
-    const profile = await json(`${base}/versions/loader/${version}/${l.loader.version}/profile/json`);
-    custom = safe(profile.id);
-    fs.mkdirSync(path.join(root(), 'versions', custom), { recursive: true });
-    fs.writeFileSync(path.join(root(), 'versions', custom, custom + '.json'), JSON.stringify(profile));
+      const l = loaders.find(x => x.loader.stable) || loaders.find(x => !x.loader.version.includes('beta')) || loaders[0];
+      const profile = await json(`${base}/versions/loader/${version}/${l.loader.version}/profile/json`);
+      custom = safe(profile.id);
+      fs.mkdirSync(path.join(root(), 'versions', custom), { recursive: true });
+      fs.writeFileSync(path.join(root(), 'versions', custom, custom + '.json'), JSON.stringify(profile));
     } else send(`${loader} ما يدعم ${version}، بشغلها Vanilla`);
   }
-  const gameDirectory = instance(name); fs.mkdirSync(gameDirectory, { recursive: true });
-  const javaPath = await javaFor(meta.javaVersion?.majorVersion || 8);
+  // معطيات Java اللي يطلبها المحمّل (المكتبة ما تقرأها لحالها)
+  let jvmArgs = [];
+  if (custom) {
+    const profile = JSON.parse(fs.readFileSync(path.join(root(), 'versions', custom, custom + '.json')));
+    jvmArgs = (profile.arguments?.jvm || []).filter(x => typeof x === 'string').map(x => x
+      .replaceAll('${library_directory}', path.join(root(), 'libraries'))
+      .replaceAll('${classpath_separator}', path.delimiter)
+      .replaceAll('${version_name}', custom));
+  }
   const max = Math.min(Math.max(+ram || 4, 2), Math.max(2, Math.floor(os.totalmem() / 2 ** 30) - 2));
   const client = new Client();
   client.on('progress', p => send(`تحميل ${p.type}: ${p.task}/${p.total}`));
@@ -162,7 +241,7 @@ async function launch({ version, loader, ram, name }) {
     authorization, root: root(), javaPath,
     version: { number: version, type: v.type, custom },
     memory: { max: max + 'G', min: '1G' },
-    customArgs: +meta.javaVersion?.majorVersion >= 17 ? ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50'] : [],
+    customArgs: [...jvmArgs, ...(+meta.javaVersion?.majorVersion >= 17 ? ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50'] : [])],
     overrides: { gameDirectory }
   });
   if (!proc) throw new Error('ما اشتغلت اللعبة، شوف السجل');
@@ -173,8 +252,8 @@ const folders = { mod: 'mods', resourcepack: 'resourcepacks', shader: 'shaderpac
 async function installMod({ slug, version, loader, name, type = 'mod' }, done = new Set()) {
   if (done.has(slug)) return; done.add(slug);
   if (type === 'shader') {
-    if (loader === 'vanilla') throw new Error('الشيدرز تحتاج Fabric أو Quilt');
-    await installMod({ slug: 'iris', version, loader, name }, done);
+    if (loader === 'vanilla') throw new Error('الشيدرز تحتاج محمّل مودات');
+    await installMod({ slug: loader === 'forge' ? 'oculus' : 'iris', version, loader, name }, done);
   }
   const q = new URLSearchParams({ game_versions: JSON.stringify([version]), loaders: JSON.stringify(type === 'resourcepack' ? ['minecraft'] : type === 'shader' ? ['iris'] : loader === 'quilt' ? ['quilt', 'fabric'] : [loader]) });
   const [ver] = await json(`https://api.modrinth.com/v2/project/${encodeURIComponent(slug)}/version?${q}`);
@@ -196,8 +275,7 @@ async function installPack({ slug, file }) {
   const zip = new AdmZip(tmp);
   const index = JSON.parse(zip.readAsText('modrinth.index.json'));
   const d = index.dependencies;
-  const loader = d['fabric-loader'] ? 'fabric' : d['quilt-loader'] ? 'quilt' : null;
-  if (!loader) throw new Error('المودباك يحتاج Forge/NeoForge وما ندعمه للحين');
+  const loader = d['fabric-loader'] ? 'fabric' : d['quilt-loader'] ? 'quilt' : d.neoforge ? 'neoforge' : d.forge ? 'forge' : 'vanilla';
   const name = (slug || path.basename(file, '.mrpack')).replace(/[^\w-]/g, '').slice(0, 64) || 'modpack-' + Date.now(), dir = instance(name);
   for (const x of index.files) if (x.env?.client !== 'unsupported') {
     if (!x.downloads[0].startsWith('https://')) throw new Error('رابط غير آمن');
@@ -209,7 +287,7 @@ async function installPack({ slug, file }) {
       fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, e.getData());
     }
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'falak.json'), JSON.stringify({ version: d.minecraft, loader }));
+  fs.writeFileSync(path.join(dir, 'falak.json'), JSON.stringify({ version: d.minecraft, loader, loaderVersion: d[loader] }));
   return { name, version: d.minecraft, loader };
 }
 
@@ -232,13 +310,21 @@ const api = {
     if (a.active === key) a.active = a.ms[0] ? 'ms:' + a.ms[0].id : null;
     saveAcc(a);
   },
-  skin: async ({ variant }) => {
-    const user = activeMs(loadAcc());
-    if (!user) throw new Error('تغيير السكن يحتاج حساب مايكروسوفت مختار');
+  skin: async ({ variant, version, loader, name }) => {
+    const acc = loadAcc(), user = activeMs(acc) || acc.ms[0];
+    if (!user) throw new Error('تغيير السكن يحتاج تسجيل بحساب مايكروسوفت');
+    const offline = acc.active?.startsWith('off:') && acc.active.slice(4);
+    if (offline && loader === 'vanilla') throw new Error('سكن Offline يحتاج محمّل مودات، مو Vanilla');
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Skin', extensions: ['png'] }] });
     if (r.canceled) return false;
     const png = fs.readFileSync(r.filePaths[0]);
     if (png.toString('ascii', 1, 4) !== 'PNG' || png.readUInt32BE(16) !== 64 || ![32, 64].includes(png.readUInt32BE(20))) throw new Error('السكن لازم PNG مقاس 64x64');
+    if (offline) { // يبان لك أنت فقط، عن طريق مود CustomSkinLoader
+      await installMod({ slug: 'customskinloader', version, loader, name });
+      const dir = path.join(instance(name), 'CustomSkinLoader', 'LocalSkin', 'skins');
+      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, safe(offline) + '.png'), png);
+      return true;
+    }
     const form = new FormData();
     form.append('variant', variant === 'slim' ? 'slim' : 'classic');
     form.append('file', new Blob([png], { type: 'image/png' }), 'skin.png');

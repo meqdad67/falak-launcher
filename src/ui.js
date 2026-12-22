@@ -12,6 +12,7 @@ const opts = () => ({ version: sel.version, name: sel.name, loader: old() ? 'van
   ram: $('ram').value });
 function paint() {
   $('title').textContent = sel.name === sel.version ? 'Minecraft ' + sel.version : sel.name;
+  $('loader').disabled = !!sel.loader;
   $('sub').textContent = `${opts().loader}، مجلد ${sel.name}`; $('ramv').textContent = $('ram').value + ' GB';
 }
 async function backdrop() {
@@ -54,7 +55,7 @@ async function search(more) {
     img.alt = ''; img.src = h.icon || 'assets/stone.png'; desc.dir = 'auto'; img.onerror = () => { img.onerror = null; img.src = 'assets/stone.png'; }; text.append(el('b', '', h.title), desc);
     b.onclick = () => run(b, async () => {
       if (current === 'modpack') { const p = await call('pack', { slug: h.slug }); pick(p.version, p.name, p.loader); show('home'); return; }
-      if (current !== 'resourcepack' && opts().loader === 'vanilla') throw new Error('تحتاج Fabric أو Quilt');
+      if (current !== 'resourcepack' && opts().loader === 'vanilla') throw new Error('تحتاج محمّل مودات');
       await call('mod', { ...opts(), slug: h.slug, type: current }); b.textContent = 'تم';
     });
     const banner = el('div', 'banner');
@@ -89,7 +90,7 @@ $('hzsound').onclick = e => run(e.target, () => call('horizon', { fixSound: true
 $('ctype').onchange = () => run(null, content);
 $('cadd').onclick = e => run(e.target, async () => { await call('addFiles', { name: sel.name, type: $('ctype').value }); await content(); });
 $('addnick').onclick = e => run(e.target, async () => { await call('addOffline', { nick: $('nick').value.trim() }); $('nick').value = ''; await who(); });
-$('skin').onclick = e => run(e.target, async () => { if (await call('skin', { variant: $('variant').value })) log('تغير السكن'); });
+$('skin').onclick = e => run(e.target, async () => { if (await call('skin', { ...opts(), variant: $('variant').value })) log('تغير السكن'); });
 $$('[data-p]').forEach(b => b.onclick = () => show(b.dataset.p, b));
 $$('[data-t]').forEach(b => b.onclick = () => { type = b.dataset.t; $$('[data-t]').forEach(x => x.classList.toggle('on', x === b)); run(null, list); });
 for (const id of ['loader', 'ram']) {
@@ -112,7 +113,7 @@ $('login').onclick = e => run(e.target, async () => { await call('login'); await
 $('play').onclick = e => run(e.target, () => call('launch', opts()));
 $('folder').onclick = e => run(e.target, () => call('folder', opts()));
 $('ess').onclick = e => run(e.target, async () => {
-  if (opts().loader === 'vanilla') throw new Error('الأساسيات تحتاج Fabric أو Quilt');
+  if (opts().loader === 'vanilla') throw new Error('الأساسيات تحتاج محمّل مودات');
   let failed = 0;
   for (const slug of ['sodium', 'lithium', 'ferrite-core', 'immediatelyfast', 'entityculling', 'modmenu', 'essential'])
     try { await call('mod', { ...opts(), slug }); } catch (err) { failed++; log(err.message); }
